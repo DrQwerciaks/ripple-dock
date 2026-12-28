@@ -1,6 +1,6 @@
 [package]
 name = "rippledock"
-version = "0.1.0"
+version = "0.1.1"
 authors = ["DrQwerciak"]
 description = "One more pill in rustyfiles' dock: your Discord call, the batteries of your devices and the music"
 license = "MIT"

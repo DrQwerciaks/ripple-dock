@@ -1,4 +1,4 @@
-//! This program as rustyfiles installed it: `<add-ons>\rippledock\<version>\rippledock.exe`, with `installed.json` beside the version folders naming
+//! This program as rustyfiles installed it: `<add-ons>\ripple-dock\<version>\ripple-dock.exe`, with `installed.json` beside the version folders naming
 //! the one in use and a junction `current` that leads to it.
 //!
 //! rustyfiles puts a new version beside the running one and does not start it. So this one looks for it and hands over to it; else the old

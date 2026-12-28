@@ -75,7 +75,7 @@ It only asks, it never changes anything on a device. Confirmed on a real device 
 
 Settings are in `%APPDATA%\Ripple Dock`. It goes online only when Discord is connected: to discord.com for the permission, and to Discord for the pictures of the people in the call.
 
-`rippledock.exe --quit` ends it, `--uninstall` ends it and takes its start entry back.
+`ripple-dock.exe --quit` (`rippledock.exe` when you build it yourself) ends it, `--uninstall` ends it and takes its start entry back.
 
 ## Building
 
