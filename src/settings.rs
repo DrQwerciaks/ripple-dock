@@ -44,6 +44,10 @@ pub struct Settings {
     pub people: usize,
     /// From here on a battery asks for its cable.
     pub low: u8,
+    /// The pill's size in percent of the dock's.
+    pub size: u32,
+    /// Extra room on each side of the line between two sections.
+    pub spacing: u32,
     /// The first start's tour has been shown.
     pub welcomed: bool,
     /// A button that sends the sound to the next output.
@@ -83,6 +87,8 @@ impl Default for Settings {
             spin: true,
             people: 6,
             low: 20,
+            size: 100,
+            spacing: 0,
             welcomed: false,
             output_button: false,
             mic_button: false,

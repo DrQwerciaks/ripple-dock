@@ -2,6 +2,7 @@
 //!
 //! * Bluetooth: Windows knows it (`DEVPKEY_Bluetooth_Battery`).
 //! * Corsair receivers and Logitech receivers: asked over HID, without iCUE or G HUB.
+//! * Attack Shark mice: their receivers' reports, or the question CompX receivers answer. Both as BatTray (MIT) does them.
 //! * Xbox controllers: XInput, in four steps.
 //! * Anything else, when the BatTray add-on runs and writes its `status.json`.
 
@@ -80,6 +81,7 @@ fn remember(known: &mut Vec<(Device, Instant)>, found: Vec<Device>, now: Instant
 
 pub fn look() -> Vec<Device> {
     let mut all = corsair_and_logitech();
+    all.extend(attack_shark());
     all.extend(bluetooth());
     all.extend(pads());
     let others = std::env::var_os("APPDATA").and_then(|a| std::fs::read(std::path::Path::new(&a).join(r"BatTray\status.json")).ok());
@@ -223,6 +225,15 @@ fn ids(path: &str) -> Option<(u16, u16)> {
 
 impl Hid {
     fn open(path: &str, page: u16, usage: u16) -> Option<Hid> {
+        Hid::open_with(path, |c| (c.UsagePage, c.Usage) == (page, usage))
+    }
+
+    /// Whatever its usage on this page.
+    fn open_page(path: &str, page: u16) -> Option<Hid> {
+        Hid::open_with(path, |c| c.UsagePage == page)
+    }
+
+    fn open_with(path: &str, wanted: impl Fn(&HIDP_CAPS) -> bool) -> Option<Hid> {
         unsafe {
             let h = CreateFileW(&HSTRING::from(path), (GENERIC_READ | GENERIC_WRITE).0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None).ok()?;
             let mut me = Hid { h, event: HANDLE::default(), read: 0, write: 0 };
@@ -233,10 +244,30 @@ impl Hid {
             let mut c = HIDP_CAPS::default();
             let _ = HidP_GetCaps(pre, &mut c);
             HidD_FreePreparsedData(pre);
-            if (c.UsagePage, c.Usage) != (page, usage) || c.InputReportByteLength == 0 || c.OutputReportByteLength == 0 {
+            if !wanted(&c) || c.InputReportByteLength == 0 || c.OutputReportByteLength == 0 {
                 return None;
             }
             (me.read, me.write) = (c.InputReportByteLength as usize, c.OutputReportByteLength as usize);
+            me.event = CreateEventW(None, true, false, PCWSTR::null()).ok()?;
+            Some(me)
+        }
+    }
+
+    /// A collection of `page` that is only listened to: its input reports are `read` bytes long and it takes none.
+    fn listen(path: &str, page: u16, read: u16) -> Option<Hid> {
+        unsafe {
+            let h = CreateFileW(&HSTRING::from(path), GENERIC_READ.0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None).ok()?;
+            let mut me = Hid { h, event: HANDLE::default(), read: read as usize, write: 0 };
+            let mut pre = PHIDP_PREPARSED_DATA::default();
+            if HidD_GetPreparsedData(h, &mut pre) == 0 {
+                return None;
+            }
+            let mut c = HIDP_CAPS::default();
+            let _ = HidP_GetCaps(pre, &mut c);
+            HidD_FreePreparsedData(pre);
+            if (c.UsagePage, c.InputReportByteLength, c.OutputReportByteLength, c.FeatureReportByteLength) != (page, read, 0, 0) {
+                return None;
+            }
             me.event = CreateEventW(None, true, false, PCWSTR::null()).ok()?;
             Some(me)
         }
@@ -328,6 +359,63 @@ fn corsair_and_logitech() -> Vec<Device> {
         }
     }
     found
+}
+
+/// Attack Shark X11, X6 and their kind: a receiver that says its battery by itself now and then.
+const XENTA: u16 = 0x1D57;
+const XENTA_MICE: [u16; 3] = [0xFA60, 0xFA55, 0xFA61];
+/// Receivers that answer CompX's question, as Attack Shark's other mice use them.
+const COMPX: [u16; 3] = [0x3554, 0x3555, 0x25A7];
+/// "How full are you", which sets nothing: report 8, command 4, and the byte that makes the sum 0x55.
+const COMPX_ASK: [u8; 17] = [8, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x49];
+
+/// Percent and whether it charges, from a report `03 55 40 state percent` (X11) or `03 10 40 state tenths` (X6).
+fn shark_report(b: &[u8]) -> Option<(u8, bool)> {
+    let [3, maker, 0x40, state @ 1..=3, level] = *b else { return None };
+    let percent = match maker {
+        0x55 if level <= 100 => level,
+        0x10 if level <= 10 => level * 10,
+        _ => return None,
+    };
+    Some((percent, state == 3))
+}
+
+/// The same from CompX's answer. All zeros is a mouse that sleeps.
+fn compx_answer(b: &[u8]) -> Option<(u8, bool)> {
+    let sum = b.get(..17)?.iter().fold(0u8, |a, x| a.wrapping_add(*x));
+    let (percent, state) = (b[6], b[7]);
+    (b[..5] == [8, 4, 0, 0, 0] && sum == 0x55 && (1..=100).contains(&percent) && state <= 3).then_some((percent, state == 1))
+}
+
+fn attack_shark() -> Vec<Device> {
+    let mouse = |name: &str, (percent, charging): (u8, bool)| Device { kind: Kind::Mouse, name: name.into(), percent, charging };
+    for path in hid_paths() {
+        let found = match ids(&path) {
+            Some((XENTA, pid)) if XENTA_MICE.contains(&pid) => Hid::listen(&path, 0x0A, 5).and_then(|h| {
+                // The first report after the receiver was plugged in may say 100 % wrongly: that one has to be said twice.
+                let (until, mut last) = (Instant::now() + Duration::from_secs(9), None);
+                while Instant::now() < until {
+                    let mut b = [0; 5];
+                    if !h.transfer(&mut b, false, 1000) {
+                        continue;
+                    }
+                    if let Some(said) = shark_report(&b) {
+                        if said.0 < 100 || last == Some(said) {
+                            return Some(said);
+                        }
+                        last = Some(said);
+                    }
+                }
+                None
+            }),
+            Some((vid, _)) if COMPX.contains(&vid) => Hid::open_page(&path, 0xFF02).filter(|h| (h.read, h.write) == (17, 17)).and_then(|h| h.ask(&COMPX_ASK, compx_answer)),
+            _ => continue,
+        };
+        if let Some(said) = found {
+            return vec![mouse("Attack Shark mouse", said)];
+        }
+    }
+    Vec::new()
 }
 
 /// The battery in an answer: `01`, from the headset (`01`), to a "get" (`02`), no fault, then thousandths in four bytes. What
@@ -505,6 +593,26 @@ mod tests {
         }
         assert_eq!(ids(r"\\?\hid#vid_1b1c&pid_0a73&mi_03&col05#8"), Some((0x1B1C, 0x0A73)));
         assert_eq!(ids(r"\\?\hid#vid_1b"), None);
+    }
+
+    #[test]
+    fn a_shark_says_how_full_it_is() {
+        assert_eq!(shark_report(&[3, 0x55, 0x40, 1, 85]), Some((85, false)));
+        assert_eq!(shark_report(&[3, 0x10, 0x40, 3, 6]), Some((60, true)));
+        for other in [[3, 0x55, 1, 0, 0], [3, 0x55, 0x40, 0, 85], [3, 0x55, 0x40, 1, 101], [3, 0x10, 0x40, 1, 11]] {
+            assert_eq!(shark_report(&other), None);
+        }
+        assert_eq!(COMPX_ASK.iter().fold(0u8, |a, x| a.wrapping_add(*x)), 0x55);
+        let answer = |percent: u8, state: u8| {
+            let mut b = [8, 4, 0, 0, 0, 0, percent, state, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            b[16] = 0x55u8.wrapping_sub(b.iter().fold(0u8, |a, x| a.wrapping_add(*x)));
+            b
+        };
+        assert_eq!(compx_answer(&answer(70, 0)), Some((70, false)));
+        assert_eq!(compx_answer(&answer(70, 1)), Some((70, true)));
+        assert_eq!(compx_answer(&answer(0, 0)), None, "asleep");
+        assert_eq!(compx_answer(&COMPX_ASK), None);
+        assert_eq!(compx_answer(&[8, 4]), None);
     }
 
     #[test]

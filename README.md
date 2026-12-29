@@ -36,7 +36,7 @@ Only these three are read; it is not a whole style sheet. The pill can also lean
 
 <sub>Recorded from the program itself; the pointer is drawn in. Song, people and devices are made up.</sub>
 
-Right-click the pill for a short menu, or its Settings. The preview at the top changes with every switch. There you choose what to show, how many people of the call, from which percent a battery is red and which devices are left out,
+Right-click the pill for a short menu, or its Settings. The preview at the top changes with every switch. There you choose what to show, how many people of the call, from which percent a battery is red and which devices are left out, how large the pill is and how much room its sections have,
 the colours and the charging sound, the small pill, on which screens, and starting with Windows (off at first). It speaks English and Polish.
 
 **Lyrics**: the CC button beside the music's buttons (or Settings, Music) lets the song's words run in the pill, line by line. They come from [lrclib.net](https://lrclib.net), which is told the song's title, artist, album and length; off until you turn it on.
@@ -67,6 +67,7 @@ Only one program at a time can change Discord's voice settings this way.
 | Corsair HS80 and Virtuoso receivers | asked over USB, without iCUE |
 | Logitech Unifying, Bolt and Lightspeed receivers | asked over USB, without G HUB |
 | Xbox controllers | XInput, in four steps |
+| Attack Shark mice | their receiver, the way [BatTray](https://github.com/MertBak/battray) (MIT) reads it; not yet tried on a real one |
 | Others | from the BatTray add-on, while it runs |
 
 It only asks, it never changes anything on a device. Confirmed on a real device so far: the Corsair HS80 (also while iCUE runs). Please open an issue with what you see on others.

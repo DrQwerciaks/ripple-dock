@@ -936,13 +936,13 @@ impl App {
         }
         let screens = dock::screens();
         let covered = dock::covered();
-        let mut slots: Vec<Slot> = screens.iter().filter(|s| self.settings.all_screens || s.primary).filter_map(|s| dock::slot(s, &found.windows)).collect();
+        let mut slots: Vec<Slot> = screens.iter().filter(|s| self.settings.all_screens || s.primary).filter_map(|s| dock::slot(s, &found.windows).map(|d| d.sized(self.settings.size, false))).collect();
         if found.pid.is_none() && self.dock_seen.elapsed() >= NO_DOCK {
-            slots.extend(screens.iter().find(|s| s.primary).map(dock::corner));
+            slots.extend(screens.iter().find(|s| s.primary).map(|s| dock::corner(s).sized(self.settings.size, true)));
         }
         slots.retain(|s| Some(s.screen) != covered);
         if let Some(s) = stage {
-            slots = vec![s];
+            slots = vec![s.sized(self.settings.size, false)];
         }
         // A pill stays with its screen; one whose dock is away for now (a film, auto-hide) is only hidden.
         let (keep, gone): (Vec<Bar>, Vec<Bar>) = std::mem::take(&mut self.bars).into_iter().partition(|b| screens.iter().any(|s| s.rect == b.slot.screen && (self.settings.all_screens || s.primary)));

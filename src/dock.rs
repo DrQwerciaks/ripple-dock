@@ -61,6 +61,17 @@ pub fn slot(s: &Screen, windows: &[Rect]) -> Option<Slot> {
     (right[2] >= s.rect[2] - px(24.0) && room > 0).then(|| Slot { screen: s.rect, right: end, top: right[1] + px(ABOVE), height: px(HEIGHT), room, unit })
 }
 
+impl Slot {
+    /// The pill at `percent` of its usual size. It stays at its right end and on the middle of its row; in the corner (`low`) on its
+    /// bottom, so that it doesn't reach into the taskbar.
+    pub fn sized(self, percent: u32, low: bool) -> Slot {
+        let z = percent.clamp(70, 150) as f32 / 100.0;
+        let height = (self.height as f32 * z).round() as i32;
+        let more = height - self.height;
+        Slot { height, unit: self.unit * z, top: self.top - if low { more } else { more / 2 }, ..self }
+    }
+}
+
 /// Without rustyfiles' dock: above the corner of the first screen.
 pub fn corner(s: &Screen) -> Slot {
     let unit = s.scale * 0.9;

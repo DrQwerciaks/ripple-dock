@@ -246,11 +246,12 @@ fn lay(m: &Model, s: &Settings, f: Fit, width: &dyn Fn(&str, f32, bool) -> f32) 
     if groups.is_empty() && m.unknown_discord && s.call {
         groups.push(vec![(What::Menu, 0.0, BUTTON)]);
     }
+    let between = BETWEEN + s.spacing.min(24) as f32;
     let (mut x, mut parts) = (SIDE, Vec::new());
     for (i, g) in groups.into_iter().enumerate() {
         if i > 0 {
-            parts.push((What::Line, r(x + BETWEEN, 14.0, 1.0, HEIGHT - 28.0)));
-            x += 2.0 * BETWEEN + 1.0;
+            parts.push((What::Line, r(x + between, 14.0, 1.0, HEIGHT - 28.0)));
+            x += 2.0 * between + 1.0;
         }
         for (what, gap, w) in g {
             x += gap;
