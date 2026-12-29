@@ -242,6 +242,12 @@ fn tour_rows(step: usize, s: &Shown, id: &str, secret: bool, refused: bool, note
     }
 }
 
+/// One of the custom theme's colours is given: it is kept, and that theme is the one in use.
+fn own_colour(s: &mut Settings, accent: bool, hex: String) {
+    *(if accent { &mut s.own_accent } else { &mut s.own_card }) = hex;
+    s.theme = "custom".into();
+}
+
 /// The custom theme's colour as it is now.
 fn own_hex(s: &Settings, accent: bool) -> String {
     let (own, usual) = if accent { (&s.own_accent, colours::THEMES[colours::CUSTOM].2) } else { (&s.own_card, colours::THEMES[colours::CUSTOM].1) };
@@ -267,13 +273,12 @@ fn rows(page: usize, s: &Shown) -> Vec<Row> {
             switch('\u{E73F}', W::Small, W::SmallSays, Key::Small, set.small),
         ]
         .into_iter()
-        .chain((set.theme_name() == "custom").then(|| {
-            [
+        // (always there: a colour given here turns the custom theme on by itself)
+        .chain([
                 row('\u{E771}', W::OwnCard, W::OwnCardSays, Control::Hex(false, own_hex(set, false))),
                 row('\u{E771}', W::OwnAccent, W::OwnAccentSays, Control::Hex(true, own_hex(set, true))),
                 row('\u{E943}', W::CssFile, W::CssFileSays, Control::Button(Act::Css, W::Open)),
-            ]
-        }).into_iter().flatten())
+        ])
         .collect(),
         2 => vec![
             switch('\u{E8D6}', W::ShowMusic, W::ShowMusicSays, Key::Music, set.music),
@@ -622,12 +627,13 @@ fn then(h: HWND, t: Option<Then>) {
                     let usual = colours::THEMES[colours::CUSTOM];
                     let _ = std::fs::write(&file, colours::template(of(&now.settings.own_card, usual.1), of(&now.settings.own_accent, usual.2)));
                 }
+                app::change(|s| s.theme = "custom".into());
                 unsafe { ShellExecuteW(Some(h), w!("open"), w!("notepad.exe"), &HSTRING::from(format!("\"{}\"", file.display())), None, SW_SHOWNORMAL) };
             }
             Act::PasteSecret => paste_secret(h),
             Act::Colour(accent) => {
                 if let Some(c) = pick_colour(h) {
-                    app::change(|s| *(if accent { &mut s.own_accent } else { &mut s.own_card }) = colours::hex(c));
+                    app::change(|s| own_colour(s, accent, colours::hex(c)));
                 }
             }
             Act::Sound(plugged) => {
@@ -696,7 +702,7 @@ fn type_hex(text: &str) {
     })
     .flatten();
     if let Some((accent, hex)) = done {
-        app::change(|s| *(if accent { &mut s.own_accent } else { &mut s.own_card }) = hex);
+        app::change(|s| own_colour(s, accent, hex));
     }
 }
 
