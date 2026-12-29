@@ -936,8 +936,13 @@ impl App {
         }
         let screens = dock::screens();
         let covered = dock::covered();
-        let mut slots: Vec<Slot> = screens.iter().filter(|s| self.settings.all_screens || s.primary).filter_map(|s| dock::slot(s, &found.windows).map(|d| d.sized(self.settings.size, false))).collect();
-        if found.pid.is_none() && self.dock_seen.elapsed() >= NO_DOCK {
+        let pinned = self.settings.corner;
+        let mut slots: Vec<Slot> = screens
+            .iter()
+            .filter(|s| self.settings.all_screens || s.primary)
+            .filter_map(|s| if pinned { Some(dock::pinned(s, &found.windows).sized(self.settings.size, true)) } else { dock::slot(s, &found.windows).map(|d| d.sized(self.settings.size, false)) })
+            .collect();
+        if !pinned && found.pid.is_none() && self.dock_seen.elapsed() >= NO_DOCK {
             slots.extend(screens.iter().find(|s| s.primary).map(|s| dock::corner(s).sized(self.settings.size, true)));
         }
         slots.retain(|s| Some(s.screen) != covered);
@@ -991,7 +996,7 @@ impl App {
         self.recolour();
         self.ask_words();
         for b in &mut self.bars {
-            let there = stage().is_some() || Some(b.slot.screen) != covered && (none || screens.iter().any(|s| s.rect == b.slot.screen && dock::slot(s, &found.windows).is_some()));
+            let there = stage().is_some() || Some(b.slot.screen) != covered && (none || self.settings.corner || screens.iter().any(|s| s.rect == b.slot.screen && dock::slot(s, &found.windows).is_some()));
             let p = there.then(|| plan::plan(&self.model, &self.settings, b.slot.room as f32 / b.slot.unit, &|s, z, bold| self.fonts.width(s, z * size, bold))).flatten();
             let Some(p) = p else {
                 b.hide();

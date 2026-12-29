@@ -48,6 +48,8 @@ pub struct Settings {
     pub size: u32,
     /// Extra room on each side of the line between two sections.
     pub spacing: u32,
+    /// In the screen's bottom right corner instead of beside the dock's clock.
+    pub corner: bool,
     /// The first start's tour has been shown.
     pub welcomed: bool,
     /// A button that sends the sound to the next output.
@@ -89,6 +91,7 @@ impl Default for Settings {
             low: 20,
             size: 100,
             spacing: 0,
+            corner: false,
             welcomed: false,
             output_button: false,
             mic_button: false,

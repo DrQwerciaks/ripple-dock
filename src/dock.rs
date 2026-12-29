@@ -79,6 +79,18 @@ pub fn corner(s: &Screen) -> Slot {
     Slot { screen: s.rect, right: s.work[2] - px(12.0), top: s.work[3] - px(HEIGHT + 8.0), height: px(HEIGHT), room: px(620.0), unit }
 }
 
+/// Pinned to the bottom right corner of `s`: above the dock's islands where one stands in it.
+pub fn pinned(s: &Screen, windows: &[Rect]) -> Slot {
+    let c = corner(s);
+    let gap = (4.0 * c.unit).round() as i32;
+    let under = windows
+        .iter()
+        .filter(|w| w[2] > c.right - c.room && w[0] < c.right && w[3] >= s.rect[3] - 2 && w[3] <= s.rect[3] + 2 && w[1] > s.rect[3] - (200.0 * s.scale) as i32 && w[1] < s.rect[3] - 4)
+        .map(|w| w[1])
+        .min();
+    Slot { top: under.map_or(c.top, |t| c.top.min(t - c.height - gap)), ..c }
+}
+
 fn rect(r: RECT) -> Rect {
     [r.left, r.top, r.right, r.bottom]
 }
@@ -194,6 +206,16 @@ mod tests {
     const LEFT: Rect = [-1, 1393, 256, 1448];
     const MIDDLE: Rect = [857, 1347, 1703, 1448];
     const RIGHT: Rect = [2291, 1393, 2561, 1448];
+
+    #[test]
+    fn pinned_to_the_corner_it_stands_above_the_docks_island_there() {
+        let alone = pinned(&SCREEN, &[]);
+        assert_eq!(alone, corner(&SCREEN));
+        let p = pinned(&SCREEN, &[LEFT, MIDDLE, RIGHT]);
+        assert_eq!((p.right, p.height), (alone.right, alone.height));
+        assert!(p.top + p.height < RIGHT[1], "{p:?}");
+        assert_eq!(pinned(&SCREEN, &[LEFT]), alone, "an island on the other side is not in the way");
+    }
 
     #[test]
     fn the_place_is_between_the_apps_and_the_clock_and_as_high() {

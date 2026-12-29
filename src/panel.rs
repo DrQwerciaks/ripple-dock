@@ -95,6 +95,7 @@ enum Key {
     AllScreens,
     Size,
     Spacing,
+    Corner,
     Start,
     Lyrics,
     Theme,
@@ -273,6 +274,7 @@ fn rows(page: usize, s: &Shown) -> Vec<Row> {
         0 => vec![
             switch('\u{E7F4}', W::AllScreens, W::AllScreensSays, Key::AllScreens, set.all_screens),
             switch('\u{E7E8}', W::StartWithWindows, W::StartSays, Key::Start, set.start_with_windows),
+            switch('\u{E718}', W::Corner, W::CornerSays, Key::Corner, set.corner),
             row('\u{E740}', W::Size, W::SizeSays, Control::Slider(Key::Size, set.size as f32, 70.0, 150.0, "%")),
             row('\u{E76F}', W::Spacing, W::SpacingSays, Control::Slider(Key::Spacing, set.spacing as f32, 0.0, 24.0, "")),
             row('\u{E8BB}', W::Quit, W::QuitSays, Control::Button(Act::Quit, W::QuitGo)),
@@ -378,6 +380,7 @@ fn set(s: &mut Settings, key: &Key, v: f32) {
         Key::Mic => s.mic_button = on,
         Key::Low => s.low = v.round() as u8,
         Key::Size => s.size = v.round() as u32,
+        Key::Corner => s.corner = on,
         Key::Spacing => s.spacing = v.round() as u32,
         Key::Device(name) => {
             s.hidden.retain(|n| n != name);
