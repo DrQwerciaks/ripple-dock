@@ -50,6 +50,11 @@ pub struct Settings {
     pub spacing: u32,
     /// In the screen's bottom right corner instead of beside the dock's clock.
     pub corner: bool,
+    /// Moved from its place: to the left, and up (down when negative), in the dock's units.
+    /// The pill shows what is behind it, where its theme can; off: its background is solid.
+    pub glass: bool,
+    pub side: i32,
+    pub lift: i32,
     /// The first start's tour has been shown.
     pub welcomed: bool,
     /// A button that sends the sound to the next output.
@@ -92,6 +97,9 @@ impl Default for Settings {
             size: 100,
             spacing: 0,
             corner: false,
+            glass: true,
+            side: 0,
+            lift: 0,
             welcomed: false,
             output_button: false,
             mic_button: false,

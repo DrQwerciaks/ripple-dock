@@ -228,7 +228,8 @@ pub fn start() -> Result<()> {
         let mut watch = Watch::new();
         let given = watch.changed().unwrap_or_default();
         let settings = settings::load();
-        let look = colours::themed(&given, settings.theme_name(), own_colours(&settings));
+        let mut look = colours::themed(&given, settings.theme_name(), own_colours(&settings));
+        look.solid |= !settings.glass;
         let keys = Keys::open(&settings.discord);
         let dev = RenderDevice::new()?;
         #[cfg(feature = "demo")]
@@ -757,6 +758,7 @@ impl App {
         let own = island.and_then(|i| i.own).unwrap_or_else(|| own_colours(&self.settings));
         let name = island.map_or(self.settings.theme_name(), |i| &i.theme);
         let mut look = colours::themed(&self.given, name, own);
+        look.solid |= !self.settings.glass;
         if let Some(t) = Rgba::parse(&self.settings.own_text).filter(|_| name == "custom" && island.is_none()) {
             (look.text, look.faint) = (t, t.alpha(0.66));
         }
@@ -946,6 +948,9 @@ impl App {
             slots.extend(screens.iter().find(|s| s.primary).map(|s| dock::corner(s).sized(self.settings.size, true)));
         }
         slots.retain(|s| Some(s.screen) != covered);
+        for s in &mut slots {
+            *s = s.moved(self.settings.side, self.settings.lift);
+        }
         if let Some(s) = stage {
             slots = vec![s.sized(self.settings.size, false)];
         }

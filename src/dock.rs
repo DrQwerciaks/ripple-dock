@@ -62,6 +62,13 @@ pub fn slot(s: &Screen, windows: &[Rect]) -> Option<Slot> {
 }
 
 impl Slot {
+    /// Moved `side` to the left and `lift` up from its place, as far as the settings' sliders go.
+    pub fn moved(self, side: i32, lift: i32) -> Slot {
+        let px = |u: i32| (u as f32 * self.unit).round() as i32;
+        let side = px(side.clamp(-12, 400));
+        Slot { right: self.right + -side, top: self.top - px(lift.clamp(-40, 80)), room: (self.room - side).max(0), ..self }
+    }
+
     /// The pill at `percent` of its usual size. It stays at its right end and on the middle of its row; in the corner (`low`) on its
     /// bottom, so that it doesn't reach into the taskbar.
     pub fn sized(self, percent: u32, low: bool) -> Slot {
@@ -206,6 +213,16 @@ mod tests {
     const LEFT: Rect = [-1, 1393, 256, 1448];
     const MIDDLE: Rect = [857, 1347, 1703, 1448];
     const RIGHT: Rect = [2291, 1393, 2561, 1448];
+
+    #[test]
+    fn it_can_be_moved_from_its_place() {
+        let c = corner(&SCREEN);
+        assert_eq!(c.moved(0, 0), c);
+        let m = c.moved(100, -8);
+        assert!(m.right < c.right && m.top > c.top && m.room < c.room && m.height == c.height, "{m:?}");
+        assert_eq!(c.moved(-12, 0).right, SCREEN.work[2], "down to the edge");
+        assert_eq!(c.moved(9999, 9999), c.moved(400, 80));
+    }
 
     #[test]
     fn pinned_to_the_corner_it_stands_above_the_docks_island_there() {
