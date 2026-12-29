@@ -34,7 +34,7 @@ use crate::device::RenderDevice;
 use crate::draw::{self, Fonts, Painter, R, r};
 use crate::look::{Look, Rgba};
 use crate::settings::{self, Keys, Settings};
-use crate::words::{W, w as word};
+use crate::words::{W, theme_label, w as word};
 use crate::plan;
 
 const CLASS: PCWSTR = w!("RippleDockSettings");
@@ -280,7 +280,7 @@ fn rows(page: usize, s: &Shown) -> Vec<Row> {
             row('\u{E8BB}', W::Quit, W::QuitSays, Control::Button(Act::Quit, W::QuitGo)),
         ],
         1 => vec![
-            Row { icon: '\u{E790}', title: t(W::Theme), says: colours::THEMES[colours::index(set.theme_name())].0.to_string(), control: Control::Swatches(Key::Theme, colours::index(set.theme_name())) },
+            Row { icon: '\u{E790}', title: t(W::Theme), says: theme_label(&s.look.lang, colours::THEMES[colours::index(set.theme_name())].0).to_string(), control: Control::Swatches(Key::Theme, colours::index(set.theme_name())) },
             switch('\u{E8D6}', W::MusicColour, W::MusicColourSays, Key::MusicColour, set.music_colour),
             switch('\u{E895}', W::WithIsland, W::WithIslandSays, Key::WithIsland, set.with_island),
             switch('\u{E73F}', W::Small, W::SmallSays, Key::Small, set.small),
@@ -329,7 +329,7 @@ fn rows(page: usize, s: &Shown) -> Vec<Row> {
             }
             all.extend(s.devices.iter().map(|d| Row {
                 icon: plan::glyph(d.kind),
-                title: d.name.clone(),
+                title: d.display_name(&s.look.lang).into_owned(),
                 says: plan::percent(d),
                 control: Control::Switch(Key::Device(d.name.clone()), !set.hidden.contains(&d.name)),
             }));
@@ -1307,7 +1307,7 @@ mod tests {
     use crate::battery::{Device, Kind};
 
     fn now(lang: &str) -> Shown {
-        let d = |kind, name: &str| Device { kind, name: name.into(), percent: 40, charging: false };
+        let d = |kind, name: &str| Device { kind, name: name.into(), generated: None, percent: 40, charging: false };
         Shown {
             settings: Settings::default(),
             look: Look { lang: lang.into(), ..Look::default() },
@@ -1370,7 +1370,7 @@ mod tests {
         use windows::Win32::Graphics::DirectWrite::{DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory};
         let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.unwrap();
         let fonts = Fonts::new(&dwrite, "Segoe UI Variable Text");
-        for lang in ["en", "pl"] {
+        for lang in ["en", "pl", "ko-KR"] {
             for step in 0..TOUR.len() {
                 for (id, note) in [("", None), ("123456789012345678", Some(W::NotAnId)), ("123456789012345678", Some(W::Refused)), ("123456789012345678", Some(W::Waiting)), ("123456789012345678", Some(W::NotASecret))] {
                     for row in [false, true].into_iter().flat_map(|refused| tour_rows(step, &now(lang), id, refused, refused, note)) {
@@ -1386,13 +1386,13 @@ mod tests {
         }
     }
 
-    /// Beside its control every text has room, in both languages.
+    /// Beside its control every text has room, in all supported languages.
     #[test]
     fn the_texts_fit() {
         use windows::Win32::Graphics::DirectWrite::{DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory};
         let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.unwrap();
         let fonts = Fonts::new(&dwrite, "Segoe UI Variable Text");
-        for lang in ["en", "pl"] {
+        for lang in ["en", "pl", "ko-KR"] {
             for page in 0..PAGES.len() {
                 for row in rows(page, &now(lang)) {
                     let taken = match &row.control {

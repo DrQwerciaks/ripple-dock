@@ -37,8 +37,15 @@ pub enum Kind {
 pub struct Device {
     pub kind: Kind,
     pub name: String,
+    pub generated: Option<crate::words::GeneratedDeviceName>,
     pub percent: u8,
     pub charging: bool,
+}
+
+impl Device {
+    pub fn display_name(&self, lang: &str) -> std::borrow::Cow<'_, str> {
+        crate::words::device_label(lang, &self.name, self.generated)
+    }
 }
 
 /// Short, so a cable just plugged in is seen soon.
@@ -102,6 +109,7 @@ fn battray(b: &[u8]) -> Vec<Device> {
         Some(Device {
             kind: kind_of(d["kind"].as_str()?),
             name: d["name"].as_str()?.into(),
+            generated: None,
             percent: d["percent"].as_u64()?.min(100) as u8,
             charging: status == "Charging",
         })
@@ -164,7 +172,7 @@ fn bluetooth() -> Vec<Device> {
             let name = property(&set, &d, &NAME).map(|b| wide(&b)).unwrap_or_default();
             let name = name.trim_end_matches(" Hands-Free AG").trim_end_matches(" Hands-Free").trim().to_string();
             if !name.is_empty() && !found.iter().any(|f| f.name == name) {
-                found.push(Device { kind: kind_of(&name), name, percent, charging: false });
+                found.push(Device { kind: kind_of(&name), name, generated: None, percent, charging: false });
             }
         }
     }
@@ -186,7 +194,7 @@ fn pads() -> Vec<Device> {
         // (0 none, 1 on a cable, 0xFF unknown)
         if let (2 | 3, Some(percent)) = (b.BatteryType.0, [5u8, 30, 65, 100].get(b.BatteryLevel.0 as usize)) {
             let name = if i == 0 { "Xbox Controller".into() } else { format!("Xbox Controller {}", i + 1) };
-            list.push(Device { kind: Kind::Pad, name, percent: *percent, charging: false });
+            list.push(Device { kind: Kind::Pad, name, generated: Some(crate::words::GeneratedDeviceName::Xbox(i + 1)), percent: *percent, charging: false });
         }
     }
     list
@@ -340,7 +348,7 @@ fn corsair_and_logitech() -> Vec<Device> {
                     && let Some(h) = Hid::open(&path, 0xFF42, 1)
                     && let Some(percent) = corsair(&h)
                 {
-                    found.push(Device { kind: Kind::Headset, name: (*name).into(), percent, charging: corsair_charges(&h).map_or_else(|| LAST_CHARGE.get(), |c| {
+                    found.push(Device { kind: Kind::Headset, name: (*name).into(), generated: None, percent, charging: corsair_charges(&h).map_or_else(|| LAST_CHARGE.get(), |c| {
                         LAST_CHARGE.set(c);
                         c
                     }) });
@@ -388,7 +396,7 @@ fn compx_answer(b: &[u8]) -> Option<(u8, bool)> {
 }
 
 fn attack_shark() -> Vec<Device> {
-    let mouse = |name: &str, (percent, charging): (u8, bool)| Device { kind: Kind::Mouse, name: name.into(), percent, charging };
+    let mouse = |name: &str, (percent, charging): (u8, bool)| Device { kind: Kind::Mouse, name: name.into(), generated: Some(crate::words::GeneratedDeviceName::AttackShark), percent, charging };
     for path in hid_paths() {
         let found = match ids(&path) {
             Some((XENTA, pid)) if XENTA_MICE.contains(&pid) => Hid::listen(&path, 0x0A, 5).and_then(|h| {
@@ -507,7 +515,7 @@ fn logitech(h: &Hid, device: u8) -> Option<Device> {
     if name.is_empty() {
         name = format!("Logitech {device}");
     }
-    Some(Device { kind: kind_of(&name), name, percent, charging })
+    Some(Device { kind: kind_of(&name), name, generated: None, percent, charging })
 }
 
 /// Percent, or for a device that knows only steps (critical, low, good, full) one for its step.
@@ -542,7 +550,7 @@ mod tests {
     use super::*;
 
     fn device(name: &str, percent: u8) -> Device {
-        Device { kind: kind_of(name), name: name.into(), percent, charging: false }
+        Device { kind: kind_of(name), name: name.into(), generated: None, percent, charging: false }
     }
 
     #[test]
@@ -618,7 +626,7 @@ mod tests {
     #[test]
     fn what_battray_writes_is_read() {
         let b = br#"{"version":"2.7.0","updated":"10:00:00","devices":[{"id":"a","name":"Viper V3 Pro","kind":"Mouse","percent":71,"status":"Charging"},{"id":"b","name":"X","kind":"Headset","percent":null,"status":"Unknown"}]}"#;
-        assert_eq!(battray(b), vec![Device { kind: Kind::Mouse, name: "Viper V3 Pro".into(), percent: 71, charging: true }]);
+        assert_eq!(battray(b), vec![Device { kind: Kind::Mouse, name: "Viper V3 Pro".into(), generated: None, percent: 71, charging: true }]);
         assert!(battray(b"nonsense").is_empty());
     }
 
