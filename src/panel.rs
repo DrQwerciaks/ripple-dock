@@ -106,6 +106,8 @@ enum Key {
     Call,
     People,
     Batteries,
+    Output,
+    Mic,
     Low,
     /// A device, by its name: shown or not.
     Device(String),
@@ -126,6 +128,8 @@ enum Act {
     Link,
     /// The secret from the clipboard.
     PasteSecret,
+    /// This section of the pill, one to the left.
+    Up(usize),
     /// To this step of the tour.
     Step(usize),
     Done,
@@ -160,6 +164,8 @@ enum Control {
     Nothing,
     /// The themes as dots of their colours; which one is taken.
     Swatches(Key, usize),
+    /// A section of the pill: on or off, and its place (by the arrow one to the left).
+    Part(Key, bool, usize),
     /// A field for a #hex colour, with Windows' colour window beside it.
     Hex(bool, String),
 }
@@ -172,16 +178,17 @@ struct Row {
 }
 
 
-const PAGES: [(char, W, W); 6] = [
+const PAGES: [(char, W, W); 7] = [
     ('\u{E713}', W::General, W::GeneralSays),
     ('\u{E790}', W::Looks, W::LooksSays),
     ('\u{E8D6}', W::Music, W::MusicSays),
     ('\u{E8BD}', W::Account, W::CallSays),
     ('\u{E83F}', W::Batteries, W::BatteriesSays),
+    ('\u{E8FD}', W::Layout, W::LayoutSays),
     ('\u{E946}', W::About, W::AboutSays),
 ];
 /// Has no preview.
-const ABOUT: usize = 5;
+const ABOUT: usize = 6;
 
 /// What the first start shows: how to use it, how to make a Discord app, and where its ID goes.
 const TOUR: [(W, W); 3] = [(W::TourUse, W::TourUseSays), (W::TourApp, W::TourAppSays), (W::TourId, W::TourIdSays)];
@@ -322,6 +329,21 @@ fn rows(page: usize, s: &Shown) -> Vec<Row> {
             }));
             all
         }
+        5 => set
+            .sections()
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let (icon, title, says, key, on) = match name {
+                    "music" => ('\u{E8D6}', W::Music, W::ShowMusicSays, Key::Music, set.music),
+                    "call" => ('\u{E8BD}', W::Account, W::ShowCallSays, Key::Call, set.call),
+                    "batteries" => ('\u{E83F}', W::Batteries, W::ShowBatteriesSays, Key::Batteries, set.batteries),
+                    "output" => ('\u{E7F5}', W::OutputButton, W::OutputButtonSays, Key::Output, set.output_button),
+                    _ => ('\u{E720}', W::MicButton, W::MicButtonSays, Key::Mic, set.mic_button),
+                };
+                row(icon, title, says, Control::Part(key, on, i))
+            })
+            .collect(),
         _ => vec![
             Row { icon: '\u{E946}', title: format!("Ripple Dock {}", env!("CARGO_PKG_VERSION")), says: t(W::SiteSays), control: Control::Button(Act::Web(w!("https://ripplerust.dev")), W::Site) },
             row('\u{E897}', W::Tour, W::TourSays, Control::Button(Act::Tour, W::Open)),
@@ -348,6 +370,8 @@ fn set(s: &mut Settings, key: &Key, v: f32) {
         Key::Call => s.call = on,
         Key::People => s.people = v.round() as usize,
         Key::Batteries => s.batteries = on,
+        Key::Output => s.output_button = on,
+        Key::Mic => s.mic_button = on,
         Key::Low => s.low = v.round() as u8,
         Key::Device(name) => {
             s.hidden.retain(|n| n != name);
@@ -613,6 +637,7 @@ fn then(h: HWND, t: Option<Then>) {
             Act::Step(n) => drop(with(|a| a.step(n))),
             Act::Done => drop(unsafe { DestroyWindow(h) }),
             Act::Paste => paste(h),
+            Act::Up(i) => app::change(|s| s.move_left(i)),
             Act::Hex(accent) => drop(with(|a| {
                 a.typing = Some((accent, String::new()));
                 a.draw();
@@ -1115,6 +1140,21 @@ impl Panel {
                 hits.push((field, Hit::Do(Act::Hex(*accent))));
                 field.x
             }
+            Control::Part(key, on, i) => {
+                let switch = Control::Switch(key.clone(), *on);
+                // (it answers with the room left for the text, not with where it begins)
+                let left = self.control(p, &switch, row, l, s, hits) + row.x + 56.0;
+                let at = r(left - 44.0, mid - 16.0, 32.0, 32.0);
+                if self.lit(at) {
+                    p.fill(at, 16.0, l.hover.alpha(1.6));
+                }
+                p.edge(at, 16.0, 1.5, l.text.alpha(0.55));
+                // Up the list is left in the pill; from the top, to the end.
+                p.icon(if *i == 0 { '\u{E74B}' } else { '\u{E74A}' }, at, 12.0, l.text);
+                // (before the row's own, which flips the switch)
+                hits.insert(0, (at, Hit::Do(Act::Up(*i))));
+                at.x
+            }
             Control::Nothing => end,
         };
         left - row.x - 56.0
@@ -1270,7 +1310,7 @@ mod tests {
             for i in 0..rows(page, &now("en")).len() {
                 let mut s = now("en");
                 let is = |s: &Shown| match &rows(page, s)[i].control {
-                    Control::Switch(k, on) => Some((k.clone(), *on)),
+                    Control::Switch(k, on) | Control::Part(k, on, _) => Some((k.clone(), *on)),
                     _ => None,
                 };
                 let Some((key, on)) = is(&s) else { continue };
@@ -1343,6 +1383,7 @@ mod tests {
                 for row in rows(page, &now(lang)) {
                     let taken = match &row.control {
                         Control::Switch(..) => 46.0,
+                        Control::Part(..) => 98.0,
                         Control::Slider(..) => 250.0,
                         Control::Swatches(..) => colours::THEMES.len() as f32 * 30.0,
                         Control::Hex(..) => 224.0,

@@ -27,7 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Interface, PCSTR, PCWSTR, PWSTR, Result, w};
 
 use crate::battery::{self, Device};
-use crate::{colours, sound};
+use crate::{audio, colours, sound};
 use crate::lyrics::{self, LyricLine};
 use crate::verses::{self, Pen, Room, Verse, Verses};
 use crate::device::RenderDevice;
@@ -716,6 +716,9 @@ impl App {
             self.fill();
         }
         self.events();
+        if self.hear_sound() {
+            self.fill();
+        }
         if self.hear_island() {
             self.recolour();
         }
@@ -735,6 +738,17 @@ impl App {
             }
         }
         false
+    }
+
+    /// Asks Windows about what the sound's buttons show, when they are there. True: it changed.
+    fn hear_sound(&mut self) -> bool {
+        let muted = self.settings.mic_button && audio::mic_muted().unwrap_or(false);
+        let output = self.settings.output_button.then(audio::output).flatten().map(|o| o.name).unwrap_or_default();
+        if (muted, &output) == (self.model.mic_muted, &self.model.output) {
+            return false;
+        }
+        (self.model.mic_muted, self.model.output) = (muted, output);
+        true
     }
 
     /// The colours as the settings, Wyspa and the music have them now.
@@ -1231,6 +1245,15 @@ impl App {
         match what {
             What::Line => p.fill(at, 0.0, l.line),
             What::Menu => p.icon('\u{E712}', at, 16.0, l.text),
+            What::Output => p.icon('\u{E7F5}', at, if at.h < 24.0 { 14.0 } else { 16.0 }, l.text),
+            What::Mic => {
+                // On a plate of its own, so that it isn't taken for the call's mute.
+                let d = at.h.min(at.w) - 2.0;
+                let plate = r(at.x + (at.w - d) / 2.0, at.y + (at.h - d) / 2.0, d, d);
+                p.fill(plate, d / 2.0, if m.mic_muted { Rgba(0xC4, 0x2B, 0x3A, 255) } else { l.hover.alpha(1.5) });
+                let c = if m.mic_muted { Rgba(255, 255, 255, 255) } else { l.text };
+                p.icon(if m.mic_muted { '\u{EC54}' } else { '\u{E720}' }, at, if at.h < 24.0 { 12.0 } else { 14.0 }, c);
+            }
             // (`disc`)
             What::Cover | What::Disc => {}
             What::Song => {
@@ -1423,6 +1446,8 @@ impl App {
             What::Device(i) | What::Low(i) => self.model.devices.get(i).map(|d| format!("{} {}", d.name, plan::percent(d))),
             What::Song | What::Cover | What::Disc => plan::song(&self.model).map(|s| [s.title.as_str(), &s.artist].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ")),
             What::Words => Some(word(&self.look.lang, W::Lyrics).into()),
+            What::Output => Some(self.model.output.clone()),
+            What::Mic => Some(word(&self.look.lang, if self.model.mic_muted { W::Unmute } else { W::Mute }).into()),
             What::Mute => Some(word(&self.look.lang, if self.model.call.mute { W::Unmute } else { W::Mute }).into()),
             What::Deaf => Some(word(&self.look.lang, if self.model.call.deaf { W::Undeafen } else { W::Deafen }).into()),
             _ => None,
@@ -1451,6 +1476,22 @@ impl App {
             Some(What::Mute) if self.model.call.deaf => self.discord.ask(Ask::Deaf(false)),
             Some(What::Mute) => self.discord.ask(Ask::Mute(!self.model.call.mute)),
             Some(What::Deaf) => self.discord.ask(Ask::Deaf(!self.model.call.deaf)),
+            Some(What::Output) => {
+                if let Some(o) = audio::next_output() {
+                    self.model.output = o.name.clone();
+                    if let Some(b) = self.bars.iter().find(|b| b.hwnd == hwnd) {
+                        b.tell(TTM_POP, "");
+                        b.tell(TTM_UPDATETIPTEXTW, &o.name);
+                    }
+                    self.fill();
+                }
+            }
+            Some(What::Mic) => {
+                audio::set_mic(!self.model.mic_muted);
+                if self.hear_sound() {
+                    self.fill();
+                }
+            }
             Some(What::Menu) => return true,
             _ => {}
         }
@@ -1471,6 +1512,7 @@ impl App {
             }
         }
         settings::save(&self.settings);
+        self.hear_sound();
         self.place();
         self.fill();
     }
@@ -1485,6 +1527,10 @@ impl App {
         }
         if real.call.linked && real.call.channel.is_some() {
             (m.call, m.speaker) = (real.call.clone(), real.speaker.clone());
+        }
+        m.mic_muted = real.mic_muted;
+        if !real.output.is_empty() {
+            m.output = real.output.clone();
         }
         if !real.devices.is_empty() {
             m.devices = real.devices.clone();

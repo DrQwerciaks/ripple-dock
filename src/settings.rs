@@ -46,6 +46,12 @@ pub struct Settings {
     pub low: u8,
     /// The first start's tour has been shown.
     pub welcomed: bool,
+    /// A button that sends the sound to the next output.
+    pub output_button: bool,
+    /// A button that mutes the microphone, for every program.
+    pub mic_button: bool,
+    /// The pill's sections from the left: see `Settings::sections`. Empty or short: the rest follow as usual.
+    pub order: Vec<String>,
     /// Devices (their names) the user doesn't want to see.
     pub hidden: Vec<String>,
     /// `Keys`, encrypted, as hex.
@@ -78,13 +84,41 @@ impl Default for Settings {
             people: 6,
             low: 20,
             welcomed: false,
+            output_button: false,
+            mic_button: false,
+            order: Vec::new(),
             hidden: Vec::new(),
             discord: String::new(),
         }
     }
 }
 
+/// What the pill is made of, as usual from the left.
+pub const SECTIONS: [&str; 5] = ["music", "call", "batteries", "output", "mic"];
+
 impl Settings {
+    /// Every section once, in the user's order.
+    pub fn sections(&self) -> Vec<&'static str> {
+        let mut all: Vec<&str> = Vec::new();
+        for name in self.order.iter().map(String::as_str).chain(SECTIONS) {
+            if let Some(known) = SECTIONS.into_iter().find(|s| *s == name).filter(|s| !all.contains(s)) {
+                all.push(known);
+            }
+        }
+        all
+    }
+
+    /// Puts the section at `i` one to the left; the first goes to the end.
+    pub fn move_left(&mut self, i: usize) {
+        let mut all = self.sections();
+        match i {
+            0 => all.rotate_left(1),
+            i if i < all.len() => all.swap(i, i - 1),
+            _ => return,
+        }
+        self.order = all.into_iter().map(String::from).collect();
+    }
+
     pub fn theme_name(&self) -> &str {
         match self.theme.as_str() {
             "" if self.silver => "silver",
@@ -184,6 +218,18 @@ mod tests {
         assert_eq!(typed("7", ""), Some(("7".into(), String::new())));
         assert_eq!(typed("7", "s"), Some(("7".into(), "s".into())));
         assert_eq!(typed("", "s"), None);
+    }
+
+    #[test]
+    fn the_sections_keep_the_users_order_and_none_gets_lost() {
+        let mut s = Settings { order: ["mic", "nonsense", "mic", "call"].map(String::from).to_vec(), ..Settings::default() };
+        assert_eq!(s.sections(), ["mic", "call", "music", "batteries", "output"]);
+        s.move_left(2);
+        assert_eq!(s.sections(), ["mic", "music", "call", "batteries", "output"]);
+        s.move_left(0);
+        assert_eq!(s.sections(), ["music", "call", "batteries", "output", "mic"]);
+        s.move_left(9);
+        assert_eq!(s.sections(), SECTIONS);
     }
 
     #[test]

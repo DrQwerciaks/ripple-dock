@@ -71,6 +71,11 @@ Only one program at a time can change Discord's voice settings this way.
 
 It only asks, it never changes anything on a device. Confirmed on a real device so far: the Corsair HS80 (also while iCUE runs). Please open an issue with what you see on others.
 
+## Buttons and layout
+
+In Settings, Layout: turn each section on or off and move it left. Two more buttons are off at first: one sends the sound to the next output
+(headphones or speakers), one mutes the microphone for every program.
+
 ## What it keeps and what it sends
 
 Settings are in `%APPDATA%\Ripple Dock`. It goes online only when Discord is connected: to discord.com for the permission, and to Discord for the pictures of the people in the call.

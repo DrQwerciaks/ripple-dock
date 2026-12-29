@@ -29,13 +29,17 @@ pub enum What {
     /// A device in the small pill: its percent under it.
     Low(usize),
     Line,
+    /// The sound goes to the next output.
+    Output,
+    /// The microphone, for every program.
+    Mic,
     /// Nothing to show yet: a way to the menu.
     Menu,
 }
 
 impl What {
     pub fn clicks(self) -> bool {
-        matches!(self, What::Prev | What::Play | What::Next | What::Words | What::Mute | What::Deaf | What::Menu | What::Disc)
+        matches!(self, What::Prev | What::Play | What::Next | What::Words | What::Mute | What::Deaf | What::Menu | What::Disc | What::Output | What::Mic)
     }
 }
 
@@ -62,6 +66,10 @@ pub struct Model {
     pub verses: bool,
     /// The user has not connected Discord.
     pub unknown_discord: bool,
+    /// The microphone's mute, for every program.
+    pub mic_muted: bool,
+    /// Where the sound goes, by Windows' name.
+    pub output: String,
 }
 
 impl Model {
@@ -145,18 +153,34 @@ fn small(m: &Model, s: &Settings, less: usize, width: &dyn Fn(&str, f32, bool) -
         x += w;
     };
     let middle = |h: f32| (HEIGHT - h) / 2.0;
-    if s.music && less < 3 && song(m).is_some() {
-        add(&[(What::Disc, middle(DISC), DISC)], DISC);
-    }
-    if s.call && m.call.linked && m.call.channel.is_some() {
-        let who = m.speaker.as_ref().and_then(|id| m.call.people.iter().position(|p| p.id == *id));
-        if let Some(i) = who.filter(|_| less < 2) {
-            add(&[(What::Face(i), middle(FACE), FACE)], FACE);
+    let order = s.sections();
+    let mut done_sound = false;
+    for name in &order {
+        match *name {
+            "music" if s.music && less < 3 && song(m).is_some() => add(&[(What::Disc, middle(DISC), DISC)], DISC),
+            "call" if s.call && m.call.linked && m.call.channel.is_some() => {
+                let who = m.speaker.as_ref().and_then(|id| m.call.people.iter().position(|p| p.id == *id));
+                if let Some(i) = who.filter(|_| less < 2) {
+                    add(&[(What::Face(i), middle(FACE), FACE)], FACE);
+                }
+                add(&[(What::Mute, 3.0, 21.0), (What::Deaf, 24.0, 21.0)], 24.0);
+            }
+            "batteries" => {
+                if let Some((i, d)) = m.devices.iter().enumerate().filter(|(_, d)| wanted(s, d)).min_by_key(|(_, d)| d.percent).filter(|_| s.batteries && less < 1) {
+                    add(&[(What::Low(i), 5.0, 38.0)], width(&percent(d), LITTLE, true).ceil().max(24.0));
+                }
+            }
+            // The two buttons stand one above the other.
+            "output" | "mic" if !std::mem::replace(&mut done_sound, true) => {
+                let on: Vec<What> = order.iter().filter_map(|n| sound_button(s, n)).collect();
+                match on[..] {
+                    [one] => add(&[(one, middle(BUTTON), BUTTON)], 24.0),
+                    [top, under] => add(&[(top, 3.0, 21.0), (under, 24.0, 21.0)], 24.0),
+                    _ => {}
+                }
+            }
+            _ => {}
         }
-        add(&[(What::Mute, 3.0, 21.0), (What::Deaf, 24.0, 21.0)], 24.0);
-    }
-    if let Some((i, d)) = m.devices.iter().enumerate().filter(|(_, d)| wanted(s, d)).min_by_key(|(_, d)| d.percent).filter(|_| s.batteries && less < 1) {
-        add(&[(What::Low(i), 5.0, 38.0)], width(&percent(d), LITTLE, true).ceil().max(24.0));
     }
     if parts.is_empty() && m.unknown_discord && s.call {
         parts.push((What::Menu, r(x, middle(BUTTON), BUTTON, BUTTON)));
@@ -166,7 +190,7 @@ fn small(m: &Model, s: &Settings, less: usize, width: &dyn Fn(&str, f32, bool) -
 }
 
 fn lay(m: &Model, s: &Settings, f: Fit, width: &dyn Fn(&str, f32, bool) -> f32) -> Plan {
-    let mut groups: Vec<Vec<(What, f32, f32)>> = Vec::new(); // (what, gap before, width)
+    let mut named: Vec<(&str, Vec<(What, f32, f32)>)> = Vec::new(); // each section: (what, gap before, width)
     if let Some(song) = song(m).filter(|_| s.music && f.music) {
         let mut g = vec![(What::Cover, 0.0, COVER)];
         if f.song > 0.0 {
@@ -182,7 +206,7 @@ fn lay(m: &Model, s: &Settings, f: Fit, width: &dyn Fn(&str, f32, bool) -> f32) 
         if f.buttons {
             g.push((What::Words, 0.0, BUTTON));
         }
-        groups.push(g);
+        named.push(("music", g));
     }
     if s.call && m.call.linked && m.call.channel.is_some() {
         let n = m.call.people.len();
@@ -194,7 +218,7 @@ fn lay(m: &Model, s: &Settings, f: Fit, width: &dyn Fn(&str, f32, bool) -> f32) 
         }
         g.push((What::Mute, if g.is_empty() { 0.0 } else { 7.0 }, BUTTON));
         g.push((What::Deaf, 0.0, BUTTON));
-        groups.push(g);
+        named.push(("call", g));
     }
     // The emptiest matter most when not all fit.
     let mut which: Vec<usize> = (0..m.devices.len()).filter(|i| wanted(s, &m.devices[*i])).collect();
@@ -202,7 +226,22 @@ fn lay(m: &Model, s: &Settings, f: Fit, width: &dyn Fn(&str, f32, bool) -> f32) 
         which.sort_by_key(|i| m.devices[*i].percent);
         which.truncate(f.devices);
         which.sort_unstable();
-        groups.push(which.iter().enumerate().map(|(n, i)| (What::Device(*i), if n == 0 { 0.0 } else { 15.0 }, 26.0 + width(&percent(&m.devices[*i]), PERCENT, false).ceil())).collect());
+        named.push(("batteries", which.iter().enumerate().map(|(n, i)| (What::Device(*i), if n == 0 { 0.0 } else { 15.0 }, 26.0 + width(&percent(&m.devices[*i]), PERCENT, false).ceil())).collect()));
+    }
+    // Both buttons side by side are one group, without a line between them.
+    let mut groups: Vec<Vec<(What, f32, f32)>> = Vec::new();
+    let mut after_button = false;
+    for name in s.sections() {
+        if let Some(what) = sound_button(s, name) {
+            match groups.last_mut().filter(|_| after_button) {
+                Some(g) => g.push((what, 0.0, BUTTON)),
+                None => groups.push(vec![(what, 0.0, BUTTON)]),
+            }
+            after_button = true;
+        } else if let Some(i) = named.iter().position(|g| g.0 == name) {
+            groups.push(named.swap_remove(i).1);
+            after_button = false;
+        }
     }
     if groups.is_empty() && m.unknown_discord && s.call {
         groups.push(vec![(What::Menu, 0.0, BUTTON)]);
@@ -226,6 +265,15 @@ fn lay(m: &Model, s: &Settings, f: Fit, width: &dyn Fn(&str, f32, bool) -> f32) 
         }
     }
     Plan { width: if parts.is_empty() { 0.0 } else { x + SIDE }, parts }
+}
+
+/// The button of this section, when it is one and turned on.
+fn sound_button(s: &Settings, name: &str) -> Option<What> {
+    match name {
+        "output" if s.output_button => Some(What::Output),
+        "mic" if s.mic_button => Some(What::Mic),
+        _ => None,
+    }
 }
 
 fn wanted(s: &Settings, d: &Device) -> bool {
@@ -265,6 +313,8 @@ pub fn sample() -> Model {
         speaker: None,
         verses: false,
         unknown_discord: false,
+        mic_muted: false,
+        output: "Speakers".into(),
     }
 }
 
@@ -372,6 +422,23 @@ mod tests {
         assert_eq!(say(&[], 3).as_deref(), Some("3"));
         assert_eq!(say(&[0], 3).as_deref(), Some("1"));
         assert_eq!(say(&[], 0), None);
+    }
+
+    #[test]
+    fn the_sections_stand_in_the_users_order_with_the_buttons_turned_on() {
+        let m = sample();
+        let s = Settings { output_button: true, mic_button: true, order: ["mic", "batteries"].map(String::from).to_vec(), ..Settings::default() };
+        for s in [s.clone(), Settings { small: true, ..s }] {
+            let p = plan(&m, &s, 2000.0, &about).unwrap();
+            let at = |w: What| p.parts.iter().find(|x| x.0 == w).unwrap_or_else(|| panic!("{w:?} in {p:?}")).1;
+            let battery = if s.small { What::Low(1) } else { What::Device(0) };
+            assert_eq!(p.parts[0].0, What::Mic);
+            assert!(at(What::Mic).x < at(battery).x && at(battery).x < at(What::Mute).x);
+            assert!(at(What::Output).x > at(What::Mic).x || at(What::Output).y > at(What::Mic).y);
+            assert!(p.parts.iter().all(|(_, r)| r.x >= 0.0 && r.y >= 0.0 && r.y + r.h <= HEIGHT && r.x + r.w <= p.width));
+        }
+        let none = plan(&m, &Settings::default(), 2000.0, &about).unwrap();
+        assert!(!none.parts.iter().any(|x| matches!(x.0, What::Mic | What::Output)), "off until asked for");
     }
 
     #[test]
