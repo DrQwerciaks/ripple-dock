@@ -329,7 +329,7 @@ fn rows(page: usize, s: &Shown) -> Vec<Row> {
             }
             all.extend(s.devices.iter().map(|d| Row {
                 icon: plan::glyph(d.kind),
-                title: d.name.clone(),
+                title: d.display_name(&s.look.lang).into_owned(),
                 says: plan::percent(d),
                 control: Control::Switch(Key::Device(d.name.clone()), !set.hidden.contains(&d.name)),
             }));
@@ -1307,7 +1307,7 @@ mod tests {
     use crate::battery::{Device, Kind};
 
     fn now(lang: &str) -> Shown {
-        let d = |kind, name: &str| Device { kind, name: name.into(), percent: 40, charging: false };
+        let d = |kind, name: &str| Device { kind, name: name.into(), generated: None, percent: 40, charging: false };
         Shown {
             settings: Settings::default(),
             look: Look { lang: lang.into(), ..Look::default() },

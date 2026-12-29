@@ -1054,7 +1054,7 @@ impl App {
                 if let Some(b) = self.bars.iter().find(|b| b.shown) {
                     let how = word(&self.look.lang, if d.charging { W::Plugged } else { W::Unplugged });
                     // Shown once the app is let go of: the note reads from it.
-                    NOTE.set(Some((b.hwnd, plan::glyph(d.kind), format!("{}: {how}, {}", d.name, plan::percent(d)))));
+                    NOTE.set(Some((b.hwnd, plan::glyph(d.kind), format!("{}: {how}, {}", d.display_name(&self.look.lang), plan::percent(d)))));
                 }
             }
         }
@@ -1448,7 +1448,7 @@ impl App {
         match w {
             What::Face(i) => self.model.call.people.get(i).map(|p| p.name.clone()),
             What::More(n) => Some(self.model.call.people.iter().rev().take(n).rev().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")),
-            What::Device(i) | What::Low(i) => self.model.devices.get(i).map(|d| format!("{} {}", d.name, plan::percent(d))),
+            What::Device(i) | What::Low(i) => self.model.devices.get(i).map(|d| format!("{} {}", d.display_name(&self.look.lang), plan::percent(d))),
             What::Song | What::Cover | What::Disc => plan::song(&self.model).map(|s| [s.title.as_str(), &s.artist].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ")),
             What::Words => Some(word(&self.look.lang, W::Lyrics).into()),
             What::Output => Some(self.model.output.clone()),

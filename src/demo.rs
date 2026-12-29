@@ -29,7 +29,7 @@ pub fn start(tx: EventSender) {
         devices.iter_mut().filter(|d| d.kind == crate::battery::Kind::Mouse).for_each(|d| d.percent = 38);
         // A long list, to try scrolling.
         if std::env::var_os("RIPPLEDOCK_MANY").is_some() {
-            devices.extend((1..=6).map(|i| crate::battery::Device { name: format!("Device {i}"), percent: 50, ..m.devices[0].clone() }));
+            devices.extend((1..=6).map(|i| crate::battery::Device { name: format!("Device {i}"), generated: None, percent: 50, ..m.devices[0].clone() }));
         }
         // The headset on its cable, to see the bolt.
         let cable = std::env::var("RIPPLEDOCK_CHARGING").ok();

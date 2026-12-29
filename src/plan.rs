@@ -306,7 +306,7 @@ pub fn initials(name: &str) -> String {
 pub fn sample() -> Model {
     use crate::discord::Person;
     let person = |id: &str, name: &str| Person { id: id.into(), name: name.into(), ..Person::default() };
-    let device = |kind, percent| Device { kind, name: format!("{kind:?}"), percent, charging: false };
+    let device = |kind, percent| Device { kind, name: format!("{kind:?}"), generated: None, percent, charging: false };
     Model {
         media: Some(MediaSnapshot { app_id: "Spotify.exe".into(), title: "Evening Hills".into(), artist: "Paper Lanterns".into(), playing: true, ..MediaSnapshot::default() }),
         call: Call { linked: true, channel: Some("Lobby".into()), people: vec![person("1", "Ada Nowak"), person("2", "Bo"), person("3", "Cy Reed")], ..Call::default() },
