@@ -8,6 +8,7 @@ use windows::UI::Composition::CompositionDrawingSurface;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT};
 use windows::Win32::Graphics::Direct2D::{
+    D2D1_LAYER_PARAMETERS1,
     D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE, D2D1_ROUNDED_RECT, ID2D1Bitmap1,
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, ID2D1DeviceContext, ID2D1RenderTarget, ID2D1SolidColorBrush,
 };
@@ -129,6 +130,26 @@ pub fn draw_on(surface: &CompositionDrawingSurface, fonts: &Fonts, unit: f32, f:
 impl Painter<'_> {
     fn set(&self, c: Rgba) {
         unsafe { self.brush.SetColor(&colour(c)) }
+    }
+
+    /// Draws what `f` does see-through, `alpha` of it.
+    pub fn faded(&mut self, alpha: f32, f: impl FnOnce(&mut Self)) {
+        if alpha >= 1.0 {
+            return f(self);
+        }
+        if alpha <= 0.0 {
+            return;
+        }
+        let how = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: D2D_RECT_F { left: f32::MIN, top: f32::MIN, right: f32::MAX, bottom: f32::MAX },
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2 { m11: 1.0, m12: 0.0, m21: 0.0, m22: 1.0, m31: 0.0, m32: 0.0 },
+            opacity: alpha,
+            ..Default::default()
+        };
+        unsafe { self.ctx.PushLayer(&how, None) };
+        f(self);
+        unsafe { self.ctx.PopLayer() };
     }
 
     pub fn fill(&mut self, at: R, radius: f32, c: Rgba) {

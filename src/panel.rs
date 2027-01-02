@@ -27,6 +27,8 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
 
+use crate::ideas;
+use crate::songmove;
 use crate::colours;
 use crate::guide;
 use crate::app::{self, Shown};
@@ -36,16 +38,20 @@ use crate::look::{Look, Rgba};
 use crate::settings::{self, Keys, Settings};
 use crate::words::{W, w as word};
 use crate::plan;
+use crate::wrapped;
 
 const CLASS: PCWSTR = w!("RippleDockSettings");
 const WM_REFRESH: u32 = WM_APP + 9;
 const MOVES: usize = 1;
 
 /// The window's size and its parts (units).
-const WIDE: f32 = 880.0;
-const HIGH: f32 = 612.0;
-const SIDE: f32 = 220.0;
+// (the size and the sidebar of Ripple Island's window)
+const WIDE: f32 = 940.0;
+const HIGH: f32 = 660.0;
+const SIDE: f32 = 236.0;
 const LEFT: f32 = SIDE + 28.0;
+/// The search field.
+const SEARCH_W: f32 = 220.0;
 const INNER: f32 = WIDE - LEFT - 28.0;
 const NAV_TOP: f32 = 92.0;
 const NAV_STEP: f32 = 42.0;
@@ -121,6 +127,14 @@ enum Key {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Act {
+    /// The next animation of a change of songs.
+    SongMove,
+    /// GitHub with the written suggestion; one of the approved ones there; ask for them anew.
+    Refresh,
+    Counting(bool),
+    Forget,
+    SendIdea,
+    Idea(u32),
     Quit,
     Connect,
     Disconnect,
@@ -152,6 +166,11 @@ enum Act {
 #[derive(Clone, Debug, PartialEq)]
 enum Hit {
     Page(usize),
+    /// The suggestion's field: typing goes there once it is clicked.
+    Field,
+    /// The search field (typing goes there anyway), and its ×.
+    Search,
+    NoSearch,
     /// Sets it to this.
     Set(Key, f32),
     /// The track, and what its ends are.
@@ -184,17 +203,94 @@ struct Row {
 }
 
 
-const PAGES: [(char, W, W); 7] = [
+const PAGES: [(char, W, W); 10] = [
     ('\u{E713}', W::General, W::GeneralSays),
     ('\u{E790}', W::Looks, W::LooksSays),
     ('\u{E8D6}', W::Music, W::MusicSays),
     ('\u{E8BD}', W::Account, W::CallSays),
     ('\u{E83F}', W::Batteries, W::BatteriesSays),
     ('\u{E8FD}', W::Layout, W::LayoutSays),
+    ('\u{E9D2}', W::Wrapped, W::WrappedSays),
+    ('\u{EA80}', W::Ideas, W::IdeasSays),
+    ('\u{E895}', W::News, W::NewsSays),
     ('\u{E946}', W::About, W::AboutSays),
 ];
 /// Has no preview.
-const ABOUT: usize = 6;
+const ABOUT: usize = 9;
+const NEWS: usize = 8;
+const IDEAS: usize = 7;
+const WRAPPED: usize = 6;
+/// Whether the sidebar has a line for the page.
+fn listed(page: usize) -> bool {
+    wrapped::SHOWN || page != WRAPPED
+}
+
+const IDEA_TOP: f32 = 172.0;
+const IDEA_ROW: f32 = 44.0;
+
+
+/// A page of the web, in the browser.
+fn open_web(h: HWND, url: &str) {
+    unsafe { ShellExecuteW(Some(h), w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL) };
+}
+
+/// The Version history, the newest first: a file's `## ` and `- ` lines.
+fn news(lang: &str) -> Vec<(&'static str, &'static str)> {
+    let text = if lang == "pl" { include_str!("../CHANGELOG.pl.md") } else { include_str!("../CHANGELOG.md") };
+    let mut version = "";
+    let mut all = Vec::new();
+    for l in text.lines() {
+        if let Some(v) = l.strip_prefix("## ") {
+            version = v.trim();
+        } else if let Some(item) = l.strip_prefix("- ") {
+            all.push((version, item.trim()));
+        }
+    }
+    all
+}
+
+/// Lower case, without the Polish marks over letters.
+fn fold(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'ą' => 'a',
+            'ć' => 'c',
+            'ę' => 'e',
+            'ł' => 'l',
+            'ń' => 'n',
+            'ó' => 'o',
+            'ś' => 's',
+            'ź' | 'ż' => 'z',
+            c => c,
+        })
+        .collect::<String>()
+        .replace("colour", "color")
+}
+
+/// Every word of `query` is in `hay`; a longer word may end otherwise.
+fn found(query: &str, hay: &str) -> bool {
+    let hay = fold(hay);
+    fold(query).split_whitespace().all(|w| {
+        let n = w.chars().count();
+        hay.contains(&w.chars().take(if n >= 4 { n - 1 } else { n }).collect::<String>())
+    })
+}
+
+/// The settings of every page that `query` finds, each saying its page.
+fn search_rows(query: &str, s: &Shown) -> Vec<Row> {
+    let mut all = Vec::new();
+    for (page, (_, name, _)) in PAGES.iter().enumerate().filter(|(p, _)| *p != NEWS && *p != IDEAS && *p != WRAPPED) {
+        let name = word(&s.look.lang, *name);
+        for mut row in rows(page, s) {
+            if found(query, &format!("{} {} {name}", row.title, row.says)) {
+                row.says = format!("{name} · {}", row.says);
+                all.push(row);
+            }
+        }
+    }
+    all
+}
 
 /// What the first start shows: how to use it, how to make a Discord app, and where its ID goes.
 const TOUR: [(W, W); 3] = [(W::TourUse, W::TourUseSays), (W::TourApp, W::TourAppSays), (W::TourId, W::TourIdSays)];
@@ -267,6 +363,17 @@ fn own_hex(s: &Settings, accent: bool) -> String {
     if own.is_empty() { colours::hex(usual) } else { own.clone() }
 }
 
+fn move_word(name: &str) -> W {
+    const ALL: [W; 8] = [W::MoveAuto, W::MoveRandom, W::MoveUp, W::MoveSide, W::MoveFade, W::MovePop, W::MoveBounce, W::MoveIsland];
+    ALL[songmove::NAMES.iter().position(|n| *n == name).unwrap_or(0)]
+}
+
+/// The name after this one, and from the last the first.
+fn next_move(name: &str) -> String {
+    let at = songmove::NAMES.iter().position(|n| *n == name).unwrap_or(0);
+    songmove::NAMES[(at + 1) % songmove::NAMES.len()].to_string()
+}
+
 /// The page's rows: what can be changed there, and how it is now.
 fn rows(page: usize, s: &Shown) -> Vec<Row> {
     let set = &s.settings;
@@ -274,6 +381,9 @@ fn rows(page: usize, s: &Shown) -> Vec<Row> {
     let row = |icon, title: W, says: W, control| Row { icon, title: t(title), says: t(says), control };
     let switch = |icon, title, says, key, on| row(icon, title, says, Control::Switch(key, on));
     match page {
+        // (drawn by the window itself: `ideas_page`)
+        IDEAS | WRAPPED => Vec::new(),
+        NEWS => news(&s.look.lang).into_iter().map(|(version, item)| Row { icon: '\u{E73E}', title: item.to_string(), says: version.to_string(), control: Control::Nothing }).collect(),
         0 => vec![
             switch('\u{E7F4}', W::AllScreens, W::AllScreensSays, Key::AllScreens, set.all_screens),
             switch('\u{E7E8}', W::StartWithWindows, W::StartSays, Key::Start, set.start_with_windows),
@@ -304,6 +414,7 @@ fn rows(page: usize, s: &Shown) -> Vec<Row> {
             switch('\u{E893}', W::Buttons, W::ButtonsSays, Key::Buttons, set.buttons),
             switch('\u{E7F0}', W::Lyrics, W::LyricsSays, Key::Lyrics, set.lyrics),
             switch('\u{E958}', W::Spin, W::SpinSays, Key::Spin, set.spin),
+            row('\u{E8AB}', W::SongMove, W::SongMoveSays, Control::Button(Act::SongMove, move_word(&set.song_move))),
         ],
         3 => {
             let how = if s.in_call {
@@ -434,6 +545,15 @@ struct Panel {
     note: Option<W>,
     /// The hex colour being typed: whose, and so far.
     typing: Option<(bool, String)>,
+    /// What is searched for; nothing: the page is shown.
+    query: String,
+    /// The suggestion being written, and whether its field was clicked.
+    idea: String,
+    writing: bool,
+    /// "Delete the data" was pressed once.
+    sure: bool,
+    /// The search field was clicked: it shows that typing goes there.
+    looking: bool,
     /// The secret, when Discord wants one: kept only until it is sent.
     secret: String,
     /// The ID alone was not let in.
@@ -602,6 +722,11 @@ fn open() -> Result<()> {
                 secret: String::new(),
                 refused: false,
                 typing: None,
+                query: String::new(),
+                idea: String::new(),
+                writing: false,
+                sure: false,
+                looking: false,
             })
         })();
         let panel = match made {
@@ -641,6 +766,28 @@ fn then(h: HWND, t: Option<Then>) {
         Some(Then::Close) => drop(unsafe { DestroyWindow(h) }),
         Some(Then::Do(a)) => match a {
             Act::Quit => app::quit(),
+            Act::SendIdea => drop(with(|a| {
+                a.send_idea();
+                a.draw();
+            })),
+            Act::Idea(n) => open_web(h, &ideas::page(n)),
+            Act::Counting(yes) => {
+                wrapped::set_on(yes);
+                refresh();
+            }
+            Act::Forget => drop(with(|a| {
+                // Deleting asks twice.
+                if std::mem::replace(&mut a.sure, true) {
+                    wrapped::clear();
+                    a.sure = false;
+                }
+                a.draw();
+            })),
+            Act::Refresh => {
+                ideas::again(refresh);
+                refresh();
+            }
+            Act::SongMove => app::change(|s| s.song_move = next_move(&s.song_move)),
             Act::Connect => drop(with(|a| a.step(TOUR.len() - 1))),
             Act::Disconnect => app::disconnect(),
             Act::Folder => {
@@ -791,8 +938,53 @@ impl Panel {
         self.hits.iter().position(|(r, _)| r.has(x, y))
     }
 
+    /// Searches for `q`, from the top.
+    fn search(&mut self, q: String) {
+        if q != self.query {
+            (self.query, self.scroll, self.focus) = (q, 0.0, None);
+            self.draw();
+        }
+    }
+
+    /// A key typed while no colour is: it goes to the search.
+    fn typed(&mut self, c: char) {
+        // On the suggestions' page it writes one.
+        if self.page == IDEAS && self.writing {
+            match c {
+                '\r' => self.send_idea(),
+                '\u{8}' => drop(self.idea.pop()),
+                '\u{1b}' => self.idea.clear(),
+                c if !c.is_control() && self.idea.chars().count() < ideas::MOST_LETTERS => self.idea.push(c),
+                _ => {}
+            }
+            self.draw();
+            return;
+        }
+        let mut q = self.query.clone();
+        match c {
+            '\u{8}' => drop(q.pop()),
+            c if !c.is_control() && q.chars().count() < 40 && !(q.is_empty() && c == ' ') => q.push(c),
+            _ => {}
+        }
+        self.search(q);
+    }
+
+    /// GitHub's page with the words written here; they are sent from there.
+    fn send_idea(&mut self) {
+        if !self.idea.trim().is_empty() {
+            open_web(self.hwnd, &ideas::new_url(&self.idea));
+            self.idea.clear();
+        }
+    }
+
     fn turn(&mut self, page: usize) {
-        if page != self.page {
+        self.writing = false;
+        self.sure = false;
+        if page == IDEAS {
+            ideas::look(refresh);
+        }
+        if page != self.page || !self.query.is_empty() {
+            self.query.clear();
             (self.page, self.scroll, self.came) = (page, 0.0, Instant::now());
             unsafe { SetTimer(Some(self.hwnd), MOVES, 10, None) };
         }
@@ -801,6 +993,12 @@ impl Panel {
     fn press(&mut self, i: usize, x: Option<f32>) -> Option<Then> {
         let hit = self.hits.get(i)?.1.clone();
         match hit {
+            Hit::Search => None,
+            Hit::Field => None,
+            Hit::NoSearch => {
+                self.search(String::new());
+                None
+            }
             Hit::Page(p) => {
                 self.turn(p);
                 self.draw();
@@ -828,6 +1026,17 @@ impl Panel {
         if n == 0 {
             return None;
         }
+        // While writing a suggestion, Esc, space and Enter are its own.
+        if self.page == IDEAS && self.writing && [VK_ESCAPE.0, VK_SPACE.0, VK_RETURN.0].contains(&k) {
+            return None;
+        }
+        // While searching, Esc ends the search and a space is a letter of it.
+        if !self.query.is_empty() && (k == VK_ESCAPE.0 || k == VK_SPACE.0) {
+            if k == VK_ESCAPE.0 {
+                self.search(String::new());
+            }
+            return None;
+        }
         if k == VK_ESCAPE.0 {
             return Some(Then::Close);
         } else if k == VK_TAB.0 {
@@ -853,8 +1062,12 @@ impl Panel {
                 return Some(Then::Set(key.clone(), (is + step).clamp(*least, *most)));
             }
         } else if [VK_UP.0, VK_DOWN.0].contains(&k) && self.tour.is_none() {
-            let p = if k == VK_DOWN.0 { self.page + 1 } else { self.page + PAGES.len() - 1 };
-            self.turn(p % PAGES.len());
+            let step = if k == VK_DOWN.0 { 1 } else { PAGES.len() - 1 };
+            let mut p = (self.page + step) % PAGES.len();
+            if !listed(p) {
+                p = (p + step) % PAGES.len();
+            }
+            self.turn(p);
         }
         self.draw();
         None
@@ -921,9 +1134,9 @@ impl Panel {
         mark(p, r(22.0, 26.0, 40.0, 40.0));
         p.text("Ripple Dock", r(74.0, 25.0, SIDE - 80.0, 22.0), 15.5, true, false, l.text);
         p.text(t(W::SettingsPlain), r(74.0, 46.0, SIDE - 80.0, 18.0), 12.5, false, false, l.faint);
-        for (i, (icon, name, _)) in PAGES.iter().enumerate() {
-            let at = r(12.0, NAV_TOP + i as f32 * NAV_STEP, SIDE - 24.0, NAV_H);
-            let on = i == self.page;
+        for (line, (i, (icon, name, _))) in PAGES.iter().enumerate().filter(|(i, _)| listed(*i)).enumerate() {
+            let at = r(12.0, NAV_TOP + line as f32 * NAV_STEP, SIDE - 24.0, NAV_H);
+            let on = i == self.page && self.query.is_empty();
             if on {
                 p.fill(at, NAV_H / 2.0, l.accent);
             } else if self.lit(at) {
@@ -937,18 +1150,49 @@ impl Panel {
 
         let gone = (self.came.elapsed().as_secs_f32() / COMES.as_secs_f32()).min(1.0);
         let slip = 14.0 * (1.0 - gone).powi(3);
-        let (_, name, says) = PAGES[self.page];
-        p.text(t(name), r(LEFT, 26.0, INNER - 80.0, 38.0), 28.0 * size, true, false, l.text);
-        p.text(t(says), r(LEFT, 62.0, INNER, 20.0), 13.5 * size, false, false, l.faint);
+        let searching = !self.query.is_empty();
+        let (name, says) = if searching { (W::Search, W::SearchSays) } else { (PAGES[self.page].1, PAGES[self.page].2) };
+        let field = r(LEFT + INNER - SEARCH_W, 34.0, SEARCH_W, 32.0);
+        p.text(t(name), r(LEFT, 26.0, INNER - SEARCH_W - 12.0, 38.0), 28.0 * size, true, false, l.text);
+        p.text(t(says), r(LEFT, 62.0, INNER - SEARCH_W - 12.0, 20.0), 13.5 * size, false, false, l.faint);
+        p.fill(field, 16.0, s.card);
+        let lit = searching || self.looking;
+        p.edge(field, 16.0, if lit { 2.0 } else { 1.0 }, if lit { l.accent } else { l.line });
+        p.icon('\u{E721}', r(field.x + 12.0, field.y, 14.0, field.h), 13.0, l.faint);
+        let words = if searching {
+            format!("{}|", self.query)
+        } else if self.looking {
+            format!("|  {}", t(W::SearchHere))
+        } else {
+            t(W::SearchHere).to_string()
+        };
+        p.text(&words, r(field.x + 34.0, field.y + 7.0, field.w - 62.0, 18.0), 13.0, false, false, if searching { l.text } else { l.faint });
+        hits.push((field, Hit::Search));
+        if searching {
+            let x = r(field.x + field.w - 28.0, field.y + 6.0, 20.0, 20.0);
+            p.icon('\u{E711}', x, 10.0, l.faint);
+            // (before the field's, which lies under it)
+            hits.insert(hits.len() - 1, (x, Hit::NoSearch));
+        }
         let mut top = STAGE_TOP;
-        if self.page != ABOUT {
+        if self.page == WRAPPED && !searching {
+            let over = self.wrapped_page(p, &l, &s, slip, hits);
+            self.window_buttons(p, &l, hits);
+            return over;
+        }
+        if self.page == IDEAS && !searching {
+            let over = self.ideas_page(p, &l, &s, slip, hits);
+            self.window_buttons(p, &l, hits);
+            return over;
+        }
+        if self.page != ABOUT && self.page != NEWS && !searching {
             let at = r(LEFT, STAGE_TOP, INNER, STAGE_H);
             stage(p, at, &s);
             app::preview(p, r(at.x + 14.0, at.y, at.w - 28.0, at.h));
             top += STAGE_H + 16.0;
         }
 
-        let rows = rows(self.page, now);
+        let rows = if searching { search_rows(&self.query, now) } else { rows(self.page, now) };
         let high = rows.len() as f32 * ROW;
         let seen = r(LEFT, top, INNER, HIGH - top);
         let over = (high + 24.0 - seen.h).max(0.0);
@@ -969,13 +1213,145 @@ impl Panel {
                 // Only what is seen can be clicked.
                 hits.extend(own.into_iter().filter(|(h, _)| h.y + h.h / 2.0 > seen.y && h.y + h.h / 2.0 < HIGH));
             }
-            if self.page == 4 && now.devices.is_empty() {
+            if searching && rows.is_empty() {
+                p.text(t(W::NotFound), r(LEFT + 4.0, top + 12.0, INNER, 20.0), 13.0 * size, false, false, l.faint);
+            }
+            if !searching && self.page == 4 && now.devices.is_empty() {
                 p.text(t(W::NoDevices), r(LEFT + 4.0, card.y + high + 12.0, INNER, 20.0), 13.0 * size, false, false, l.faint);
             }
         });
 
         self.window_buttons(p, &l, hits);
         over
+    }
+
+    /// The counting's switch and this year's numbers, laid out as Ripple Island lays them out.
+    fn wrapped_page(&self, p: &mut Painter, l: &Look, s: &Steel, slip: f32, hits: &mut Vec<(R, Hit)>) -> f32 {
+        let t = |k: W| word(&l.lang, k);
+        let size = l.text_scale;
+        let on = wrapped::on();
+        let sum = wrapped::summary();
+        let high = 330.0;
+        let seen = r(LEFT, STAGE_TOP, INNER, HIGH - STAGE_TOP);
+        let mut own = Vec::new();
+        p.clip(seen, |p| {
+            let y = STAGE_TOP + slip - self.scroll;
+            let card = r(LEFT, y, INNER, high);
+            p.fill(card, 16.0, s.card);
+            p.edge(card, 16.0, 1.0, l.line.alpha(0.6));
+            let (x, w) = (LEFT + 18.0, INNER - 36.0);
+            let mut button = |p: &mut Painter, x: f32, words: &str, act: Act| {
+                let at = r(x, y + 16.0, p.width(words, 13.0, false).ceil() + 32.0, 30.0);
+                if self.lit(at) {
+                    p.fill(at, 15.0, l.hover.alpha(1.6));
+                }
+                p.edge(at, 15.0, 1.5, l.text.alpha(0.44));
+                p.text(words, at, 13.0, false, true, l.text);
+                own.push((at, Hit::Do(act)));
+                x + at.w + 10.0
+            };
+            let next = button(p, x, t(if on { W::CountOff } else { W::CountOn }), Act::Counting(!on));
+            button(p, next, t(if self.sure { W::ForgetSure } else { W::Forget }), Act::Forget);
+            let said = t(if on { W::CountSays } else { W::CountIsOff });
+            let said = if sum.since.is_empty() { said.to_string() } else { format!("{said} ({})", sum.since) };
+            p.text(&said, r(x, y + 56.0, w, 18.0), 12.0 * size, false, false, l.faint);
+            let numbers = [(W::Minutes, sum.minutes), (W::Songs, sum.songs), (W::KeyPresses, sum.keys), (W::Clicks, sum.clicks), (W::Copies, sum.copies)];
+            let col = w / numbers.len() as f32;
+            for (i, (label, n)) in numbers.into_iter().enumerate() {
+                let at = x + i as f32 * col;
+                p.text(&n.to_string(), r(at, y + 88.0, col - 8.0, 30.0), 22.0 * size, true, false, l.text);
+                p.text(t(label), r(at, y + 120.0, col - 8.0, 18.0), 12.0 * size, false, false, l.faint);
+            }
+            p.fill(r(x, y + 152.0, w, 1.0), 0.0, l.line.alpha(0.6));
+            let min = t(W::Min);
+            let lists = [
+                (W::TopArtists, sum.artists.iter().map(|(k, n)| format!("{k} · {n} {min}")).collect::<Vec<_>>()),
+                (W::TopSongs, sum.titles.iter().map(|(k, n)| format!("{k} · {n}×")).collect()),
+                (W::TopApps, sum.apps.iter().map(|(k, n)| format!("{k} · {n} {min}")).collect()),
+            ];
+            let col = w / 3.0;
+            for (i, (label, rows)) in lists.into_iter().enumerate() {
+                let at = x + i as f32 * col;
+                p.text(t(label), r(at, y + 164.0, col - 12.0, 20.0), 13.0 * size, true, false, l.text);
+                if rows.is_empty() {
+                    p.text(t(W::NothingYet), r(at, y + 192.0, col - 12.0, 18.0), 12.0 * size, false, false, l.faint);
+                }
+                for (n, row) in rows.iter().enumerate() {
+                    p.text(row, r(at, y + 192.0 + n as f32 * 25.0, col - 12.0, 18.0), 12.0 * size, false, false, l.text);
+                }
+            }
+        });
+        hits.extend(own.into_iter().filter(|(h, _)| h.y + h.h / 2.0 > seen.y && h.y + h.h / 2.0 < HIGH));
+        (high + 24.0 - seen.h).max(0.0)
+    }
+
+    /// The suggestions, laid out as Ripple Island lays them out.
+    #[allow(clippy::too_many_arguments)]
+    fn ideas_page(&self, p: &mut Painter, l: &Look, s: &Steel, slip: f32, hits: &mut Vec<(R, Hit)>) -> f32 {
+        let t = |k: W| word(&l.lang, k);
+        let size = l.text_scale;
+        let list = ideas::list();
+        let n = match &list {
+            ideas::List::Got(all) => all.len().max(1),
+            _ => 1,
+        };
+        let high = IDEA_TOP + n as f32 * IDEA_ROW + 10.0;
+        let seen = r(LEFT, STAGE_TOP, INNER, HIGH - STAGE_TOP);
+        let mut own = Vec::new();
+        p.clip(seen, |p| {
+            let y = STAGE_TOP + slip - self.scroll;
+            let card = r(LEFT, y, INNER, high);
+            p.fill(card, 16.0, s.card);
+            p.edge(card, 16.0, 1.0, l.line.alpha(0.6));
+            let (x, w) = (LEFT + 18.0, INNER - 36.0);
+            let field = r(x, y + 16.0, w, 38.0);
+            p.fill(field, 10.0, s.card);
+            p.edge(field, 10.0, if self.writing { 2.0 } else { 1.0 }, if self.writing { l.accent } else { l.line });
+            // A long one shows its end, where it is being written.
+            let count = self.idea.chars().count();
+            let tail: String = self.idea.chars().skip(count.saturating_sub((w / 8.0) as usize)).collect();
+            let (words, ink) = match (self.writing, self.idea.is_empty()) {
+                (true, true) => (format!("|  {}", t(W::YourIdea)), l.faint),
+                (true, false) => (format!("{tail}|"), l.text),
+                (false, true) => (t(W::YourIdea).to_string(), l.faint),
+                (false, false) => (tail, l.text),
+            };
+            p.text(&words, r(field.x + 14.0, field.y + 10.0, field.w - 28.0, 18.0), 13.0 * size, false, false, ink);
+            own.push((field, Hit::Field));
+            let mut button = |p: &mut Painter, x: f32, y: f32, words: &str, act: Act| {
+                let at = r(x, y, p.width(words, 13.0, false).ceil() + 32.0, 30.0);
+                if self.lit(at) {
+                    p.fill(at, 15.0, l.hover.alpha(1.6));
+                }
+                p.edge(at, 15.0, 1.5, l.text.alpha(0.44));
+                p.text(words, at, 13.0, false, true, l.text);
+                own.push((at, Hit::Do(act)));
+            };
+            button(p, x, y + 66.0, t(W::Send), Act::SendIdea);
+            p.text(t(W::IdeaHow), r(x, y + 104.0, w, 18.0), 12.0 * size, false, false, l.faint);
+            p.text(t(W::ApprovedIdeas), r(x, y + 142.0, w - 140.0, 20.0), 14.0 * size, true, false, l.text);
+            let again = t(W::Refresh);
+            button(p, x + w - p.width(again, 13.0, false).ceil() - 32.0, y + 136.0, again, Act::Refresh);
+            let mut at = y + IDEA_TOP;
+            match &list {
+                ideas::List::Loading => p.text(t(W::Loading), r(x, at + 6.0, w, 18.0), 12.0 * size, false, false, l.faint),
+                ideas::List::Failed => p.text(t(W::LoadFailed), r(x, at + 6.0, w, 18.0), 12.0 * size, false, false, l.faint),
+                ideas::List::Got(all) if all.is_empty() => p.text(t(W::NoIdeas), r(x, at + 6.0, w, 18.0), 12.0 * size, false, false, l.faint),
+                ideas::List::Got(all) => {
+                    for i in all {
+                        p.fill(r(x, at, w, 1.0), 0.0, l.line.alpha(0.6));
+                        p.text(&format!("\u{1F44D} {}", i.likes), r(x, at + 13.0, 56.0, 18.0), 13.0 * size, false, false, l.text);
+                        let title = if i.done { format!("\u{2713} {}", i.title) } else { i.title.clone() };
+                        p.text(&title, r(x + 60.0, at + 13.0, w - 160.0, 18.0), 13.0 * size, false, false, l.text);
+                        button(p, x + w - 88.0, at + 7.0, t(W::OpenIdea), Act::Idea(i.number));
+                        at += IDEA_ROW;
+                    }
+                }
+            }
+        });
+        // Only what is seen can be clicked.
+        hits.extend(own.into_iter().filter(|(h, _)| h.y + h.h / 2.0 > seen.y && h.y + h.h / 2.0 < HIGH));
+        (high + 24.0 - seen.h).max(0.0)
     }
 
     /// Close and minimise, and the ring round what Tab chose.
@@ -1259,7 +1635,20 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 let t = with(|a| {
                     let at = a.at(lp);
                     a.focus = None;
-                    a.hit(at).and_then(|i| a.press(i, Some(at.0)))
+                    let i = a.hit(at);
+                    // Typing goes to the suggestion only once its field is clicked.
+                    let writing = match i.map(|i| &a.hits[i].1) {
+                        Some(Hit::Field) => true,
+                        Some(Hit::Do(Act::SendIdea)) => a.writing,
+                        _ => false,
+                    };
+                    let looking = matches!(i.map(|i| &a.hits[i].1), Some(Hit::Search));
+                    if writing != a.writing || looking != a.looking {
+                        a.writing = writing;
+                        a.looking = looking;
+                        a.draw();
+                    }
+                    i.and_then(|i| a.press(i, Some(at.0)))
                 });
                 then(h, t.flatten());
             }
@@ -1281,6 +1670,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             }
             WM_KEYDOWN if wp.0 == b'V' as usize && GetKeyState(VK_CONTROL.0 as i32) < 0 && with(|a| a.typing.is_some()) == Some(true) => {
                 type_hex(&clipboard(h).unwrap_or_default());
+            }
+            WM_CHAR if with(|a| a.typing.is_none() && a.tour.is_none()) == Some(true) => {
+                if let Some(c) = char::from_u32(wp.0 as u32) {
+                    with(|a| a.typed(c));
+                }
             }
             // Escape and Enter go to the field, not to the window.
             WM_KEYDOWN if with(|a| a.typing.is_some()) == Some(true) => {}
@@ -1355,6 +1749,24 @@ mod tests {
         set(&mut s, &Key::Low, 35.0);
         set(&mut s, &Key::People, 3.0);
         assert_eq!((s.low, s.people), (35, 3));
+    }
+
+    #[test]
+    fn a_word_finds_a_setting_and_both_histories_agree() {
+        assert!(found("szklo", "Szkło, jak w rustyfiles"));
+        assert!(found("colour accent", "Your accent color"));
+        assert!(!found("lyrics", "Battery"));
+        let of = |lang| news(lang).iter().map(|n| n.0).collect::<Vec<_>>();
+        assert!(!of("en").is_empty());
+        assert_eq!(of("en"), of("pl"));
+    }
+
+    #[test]
+    fn the_button_goes_round_all_the_animations() {
+        let mut name = Settings::default().song_move;
+        let seen: Vec<W> = (0..8).map(|_| { let w = move_word(&name); name = next_move(&name); w }).collect();
+        assert_eq!(name, "auto");
+        assert!(seen.iter().enumerate().all(|(i, w)| !seen[..i].contains(w)));
     }
 
     #[test]

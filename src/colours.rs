@@ -25,7 +25,6 @@ pub const THEMES: [(&str, Rgba, Rgba); 12] = [
 ];
 pub const CUSTOM: usize = 11;
 /// How far the background leans to the cover's colour.
-const MUSIC_MIX: f32 = 0.35;
 
 pub fn index(name: &str) -> usize {
     THEMES.iter().position(|t| t.0 == name).unwrap_or(0)
@@ -74,8 +73,8 @@ pub fn themed(given: &Look, name: &str, own: (Rgba, Rgba)) -> Look {
 
 /// `look` leaning to the colour of what plays.
 pub fn washed(look: Look, music: Rgba) -> Look {
-    let card = mix(look.card, Rgba(music.0, music.1, music.2, look.card.3), MUSIC_MIX);
-    Look { card, accent: mix(music, if look.dark { c(0xFFFFFF) } else { c(0x000000) }, 0.25), washed: true, ..look }
+    // (the pill itself stays as it was: as see-through as rustyfiles' dock)
+    Look { accent: mix(music, if look.dark { c(0xFFFFFF) } else { c(0x000000) }, 0.25), ..look }
 }
 
 /// The colour a picture is mostly of, strong ones counting more; `None` for a grey one. From Wyspa.

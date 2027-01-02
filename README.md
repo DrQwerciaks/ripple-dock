@@ -39,6 +39,9 @@ Only these three are read; it is not a whole style sheet. The pill can also lean
 Right-click the pill for a short menu, or its Settings. The preview at the top changes with every switch. There you choose what to show, how many people of the call, from which percent a battery is red and which devices are left out, how large the pill is and how much room its sections have, whether it is pinned to the bottom right corner of the screen, how far from there and how high it stands,
 the colours, glass or a solid background, and the charging sound, the small pill, on which screens, and starting with Windows (off at first). It speaks English and Polish.
 
+The search box finds any setting. The Ideas page lets you suggest something on GitHub and see the approved ones, and there are five animations for the
+change of song, or the same one as on Ripple Island.
+
 **Lyrics**: the CC button beside the music's buttons (or Settings, Music) lets the song's words run in the pill, line by line. They come from [lrclib.net](https://lrclib.net), which is told the song's title, artist, album and length; off until you turn it on.
 
 ![The song's words and the call in the pill](media/ripple-dock-lyrics.gif)
@@ -79,7 +82,12 @@ In Settings, Layout: turn each section on or off and move it left. Two more butt
 
 ## What it keeps and what it sends
 
-Settings are in `%APPDATA%\Ripple Dock`. It goes online only when Discord is connected: to discord.com for the permission, and to Discord for the pictures of the people in the call.
+Settings are in `%APPDATA%\Ripple Dock`. It goes online only for: Discord once you connect it (to discord.com for the permission, and for the pictures of the people in the call), lyrics once you
+turn them on (lrclib.net), and the approved suggestions of the Ideas page while you look at it (the GitHub API).
+
+The code for a yearly recap ("Wrapped") is in it, switched off and with no page yet: nothing is counted unless the file `%APPDATA%\Ripple\wrapped.on`
+exists. When on, it keeps in `%APPDATA%\Ripple\wrapped.json`, on this PC only, how many keys, clicks and copies there were (never which keys or what was
+copied), and the names of the songs, artists and programs with their time. Nothing of it is sent.
 
 `ripple-dock.exe --quit` (`rippledock.exe` when you build it yourself) ends it, `--uninstall` ends it and takes its start entry back.
 

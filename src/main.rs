@@ -18,6 +18,7 @@ mod dock;
 mod draw;
 mod events;
 mod guide;
+mod ideas;
 mod installed;
 mod log;
 mod lyrics;
@@ -26,11 +27,13 @@ mod menu;
 mod panel;
 mod plan;
 mod session;
+mod songmove;
 mod sound;
 mod settings;
 mod timeline;
 mod verses;
 mod words;
+mod wrapped;
 
 use windows::System::DispatcherQueueController;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM};
@@ -112,6 +115,9 @@ fn run(args: &[String]) -> Result<()> {
             CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_NONE })?;
         rf_glass::set_behind_fps(GLASS_FPS);
         app::start()?;
+        if app::stage().is_none() {
+            wrapped::start();
+        }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);

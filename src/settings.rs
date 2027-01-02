@@ -40,6 +40,8 @@ pub struct Settings {
     pub lyrics: bool,
     /// The small pill's record turns with the music.
     pub spin: bool,
+    /// How the next song takes the place of the one before (`songmove::NAMES`).
+    pub song_move: String,
     /// At most so many people of the call.
     pub people: usize,
     /// From here on a battery asks for its cable.
@@ -92,6 +94,7 @@ impl Default for Settings {
             buttons: true,
             lyrics: false,
             spin: true,
+            song_move: "auto".into(),
             people: 6,
             low: 20,
             size: 100,

@@ -49,6 +49,8 @@ struct State {
     art_tries: u8,
     art_pending: bool,
     last_sent: Option<Option<MediaSnapshot>>,
+    /// Since when a silence is kept back.
+    silent_since: Option<u64>,
 }
 
 /// Wait between looks for art that arrives after the title.
@@ -213,6 +215,21 @@ fn is_playing(s: &Session) -> bool {
     s.GetPlaybackInfo().and_then(|p| p.PlaybackStatus()).map(|st| st == Status::Playing).unwrap_or(false)
 }
 
+/// A skip to the next song passes through a moment of silence, or of a song
+/// without a name. So long it isn't told, so that nothing shuts in between.
+const GAP_MS: u64 = 1200;
+
+/// Whether `new` is such a moment and is to be kept back: `was` was told last,
+/// `since` is when the silence began.
+fn between_songs(was: Option<&MediaSnapshot>, new: Option<&MediaSnapshot>, since: &mut Option<u64>, now: u64) -> bool {
+    let silent = was.is_some_and(|s| s.playing) && new.is_none_or(|s| !s.playing || s.title.is_empty());
+    if !silent {
+        *since = None;
+        return false;
+    }
+    now.saturating_sub(*since.get_or_insert(now)) < GAP_MS
+}
+
 /// Re-reads all sessions, picks one, and sends a snapshot if anything changed.
 fn refresh(weak: &Weak<Shared>) {
     let Some(shared) = weak.upgrade() else { return };
@@ -267,7 +284,18 @@ fn refresh(weak: &Weak<Shared>) {
         };
     }
     let retry = snap.is_some() && wants_art_retry(&mut st);
-    let changed = st.last_sent.as_ref() != Some(&snap);
+    let st_now = &mut *st;
+    let began = st_now.silent_since.is_none();
+    let held = between_songs(st_now.last_sent.as_ref().and_then(Option::as_ref), snap.as_ref(), &mut st_now.silent_since, now);
+    if held && began {
+        // Looked at again when the time is up: a player that stopped says no more.
+        let w = weak.clone();
+        let _ = std::thread::Builder::new().name("music-gap".into()).spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(GAP_MS + 50));
+            poke(&w);
+        });
+    }
+    let changed = !held && st.last_sent.as_ref() != Some(&snap);
     if changed {
         st.last_sent = Some(snap.clone());
     }
@@ -405,5 +433,23 @@ mod tests {
         let mut looks = 0;
         paced(&calls, Duration::ZERO, || looks += 1);
         assert_eq!(looks, 1);
+    }
+}
+
+#[cfg(test)]
+mod between_tests {
+    use super::*;
+
+    #[test]
+    fn a_short_silence_is_not_told_and_a_long_one_is() {
+        let song = |title: &str, playing: bool| MediaSnapshot { app_id: "a".into(), title: title.into(), artist: String::new(), album: String::new(), playing, position_ms: 0, duration_ms: 1, updated_at_ms: 0, rate: 1.0, art: None };
+        let (was, paused) = (song("one", true), song("one", false));
+        let mut since = None;
+        assert!(between_songs(Some(&was), None, &mut since, 5_000));
+        assert!(between_songs(Some(&was), Some(&song("", true)), &mut since, 5_500));
+        assert!(!between_songs(Some(&was), Some(&song("two", true)), &mut since, 5_900), "the next one is told at once");
+        assert!(between_songs(Some(&was), Some(&paused), &mut since, 9_000));
+        assert!(!between_songs(Some(&was), Some(&paused), &mut since, 9_000 + GAP_MS), "a pause is told after it");
+        assert!(!between_songs(Some(&paused), None, &mut None, 1), "and from silence there is nothing to keep");
     }
 }

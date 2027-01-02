@@ -40,8 +40,6 @@ pub struct Look {
     pub lang: String,
     /// Frost, tint, refraction, saturation.
     pub glass: [f32; 4],
-    /// It leans to the music's colour: the glass takes it too.
-    pub washed: bool,
 }
 
 impl Default for Look {
@@ -60,7 +58,6 @@ impl Default for Look {
             text_scale: 1.0,
             lang: "en".into(),
             glass: [50.0; 4],
-            washed: false,
         }
     }
 }

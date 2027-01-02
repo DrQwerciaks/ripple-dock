@@ -26,6 +26,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TM
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Interface, PCSTR, PCWSTR, PWSTR, Result, w};
 
+use crate::songmove::{self, Pose, Style};
 use crate::battery::{self, Device};
 use crate::{audio, colours, sound};
 use crate::lyrics::{self, LyricLine};
@@ -63,6 +64,10 @@ const NO_DOCK: Duration = Duration::from_secs(12);
 const SOFT: Duration = Duration::from_millis(420);
 /// The cover becomes a record.
 const TURNS: Duration = Duration::from_millis(280);
+/// How long "by the song" waits for the next song's cover to come.
+const COVER_WAIT: Duration = Duration::from_millis(600);
+/// How long "as on Wyspa" waits for Wyspa to say which way.
+const ISLAND_WAIT: Duration = Duration::from_millis(900);
 /// One round of the record: 33 a minute.
 const ROUND: Duration = Duration::from_millis(1800);
 /// How much of the left end can be taken hold of (units), and how large the record's picture is.
@@ -177,6 +182,8 @@ pub struct App {
     faces: HashMap<String, ID2D1Bitmap1>,
     cover: Option<(std::sync::Arc<Vec<u8>>, Option<ID2D1Bitmap1>)>,
     covers: u32,
+    /// The song before this one, while it slides out.
+    before: Option<Before>,
     /// The song (title, artist) whose words were asked for, and what came.
     lyrics: Option<((String, String), Vec<LyricLine>)>,
     /// Where the words' thread answers to.
@@ -189,6 +196,36 @@ pub struct App {
     hook: Option<(u32, HWINEVENTHOOK)>,
     dock_seen: Instant,
     checked: Instant,
+}
+
+/// What is kept of a song while the next one takes its place.
+struct Before {
+    title: String,
+    artist: String,
+    art: Option<ID2D1Bitmap1>,
+    /// How often the cover had changed, when the next song was seen.
+    covers: u32,
+    noticed: Instant,
+    /// When and how the change began.
+    start: Option<(Instant, Style)>,
+}
+
+impl Before {
+    /// Where the old song and the new one are now.
+    fn poses(&self) -> (Pose, Pose) {
+        match self.start {
+            Some((since, s)) => s.poses(since.elapsed().as_secs_f32() / (s.millis() as f32 / 1000.0)),
+            // Not begun: the old one, whole.
+            None => Style::Fade.poses(0.0),
+        }
+    }
+}
+
+/// Draws one of the two songs where its pose has it: `pivot` keeps its place
+/// when the size changes, `(w, h)` is what a whole step is.
+fn posed(p: &mut Painter, pose: Pose, pivot: (f32, f32), (w, h): (f32, f32), f: impl FnOnce(&mut Painter)) {
+    let s = pose.scale;
+    p.faded(pose.alpha, |p| p.moved(pivot.0 * (1.0 - s) + pose.dx * w, pivot.1 * (1.0 - s) + pose.dy * h, s, f));
 }
 
 thread_local! {
@@ -254,6 +291,7 @@ pub fn start() -> Result<()> {
             faces: HashMap::new(),
             cover: None,
             covers: 0,
+            before: None,
             lyrics: None,
             tx: tx.clone(),
             music: (!demo).then(|| MusicService::start(tx.clone())),
@@ -862,17 +900,30 @@ impl App {
             let there = b.options.is_some() && rf_glass::state(b.hwnd.0 as isize) == GlassState::Running;
             if there != b.glass || b.back.Brush().is_err() {
                 b.glass = there;
-                // Over the glass only the music's colour is laid, thinly enough to see through.
-                let c = match (there, self.look.washed) {
-                    (true, true) => self.look.card.alpha(0.6),
-                    (true, false) => Rgba(0, 0, 0, 0),
-                    (false, _) => self.look.card,
-                };
+                let c = if there { Rgba(0, 0, 0, 0) } else { self.look.card };
                 if let Ok(brush) = self.dev.compositor.CreateColorBrushWithColor(color(c)) {
                     let _ = b.back.SetBrush(&brush);
                 }
             }
         }
+    }
+
+    /// Begins the change of songs: at once, or by the song when its cover is here.
+    fn start_move(&mut self) {
+        let Some(b) = self.before.as_mut().filter(|b| b.start.is_none()) else { return };
+        // As Wyspa does: its word comes within a moment; without Wyspa, by the song.
+        let with = self.settings.song_move == "island";
+        let told = with.then(|| songmove::told(b.noticed.elapsed())).flatten();
+        if with && told.is_none() && b.noticed.elapsed() < ISLAND_WAIT {
+            return;
+        }
+        let auto = !songmove::NAMES[1..7].contains(&self.settings.song_move.as_str());
+        if told.is_none() && auto && self.covers == b.covers && b.noticed.elapsed() < COVER_WAIT {
+            return;
+        }
+        let colour = self.cover_colour.map(|c| (c.0, c.1, c.2));
+        let style = told.unwrap_or_else(|| songmove::chosen(&self.settings.song_move, colour, unsafe { GetTickCount64() }));
+        b.start = Some((Instant::now(), style));
     }
 
     fn events(&mut self) {
@@ -881,6 +932,10 @@ impl App {
             news = true;
             match e {
                 AppEvent::Media(m) => {
+                    // Another song than the one here: that one slides out.
+                    let was = plan::song(&self.model).map(|s| (s.title.clone(), s.artist.clone()));
+                    let old_art = self.cover.as_ref().and_then(|c| c.1.clone());
+                    let covers = self.covers;
                     let art = m.as_ref().and_then(|m| m.art.clone());
                     if art != self.cover.as_ref().map(|c| c.0.clone()) {
                         self.covers += 1;
@@ -888,6 +943,15 @@ impl App {
                         self.cover = art.map(|a| (a.clone(), draw::picture(&self.dev, &a, 128).ok()));
                     }
                     self.model.media = m;
+                    let now = plan::song(&self.model).map(|s| (&s.title, &s.artist));
+                    match (was, now) {
+                        (Some((title, artist)), Some(new)) if (&title, &artist) != new => {
+                            self.before = Some(Before { title, artist, art: old_art, covers, noticed: Instant::now(), start: None });
+                            unsafe { SetTimer(Some(self.hub), FLOW, 10, None) };
+                        }
+                        (_, None) => self.before = None,
+                        _ => {}
+                    }
                 }
                 AppEvent::Devices(d) => {
                     self.cables(&d);
@@ -1162,7 +1226,19 @@ impl App {
             let _ = b.settle(&self.look);
             on |= b.flows() && b.held.is_none() || b.record != record;
         }
-        self.discs();
+        self.start_move();
+        if let Some(b) = &self.before {
+            if b.start.is_some_and(|(since, s)| since.elapsed() >= Duration::from_millis(s.millis())) {
+                self.before = None;
+                // The cover is drawn once more, on its own.
+                self.covers += 1;
+            } else {
+                on = true;
+            }
+            self.paint();
+        } else {
+            self.discs();
+        }
         if !on {
             let _ = unsafe { KillTimer(Some(self.hub), FLOW) };
         }
@@ -1199,7 +1275,9 @@ impl App {
         } else if b.turning || b.plate.as_ref().is_some_and(|p| p.1 == 1.0 && b.record < 1.0) {
             b.upright();
         }
-        if !there || b.plate.as_ref().is_some_and(|p| (p.1, p.2) == (b.record, self.covers)) {
+        // (a record that turns is not slid: the next cover is just on it)
+        let moving = self.before.as_ref().filter(|_| b.record == 0.0);
+        if !there || moving.is_none() && b.plate.as_ref().is_some_and(|p| (p.1, p.2) == (b.record, self.covers)) {
             return Ok(());
         }
         let surface = match b.plate.take() {
@@ -1214,7 +1292,19 @@ impl App {
             }
         };
         let art = self.cover.as_ref().and_then(|c| c.1.as_ref());
-        draw::draw_on(&surface, &self.fonts, b.slot.unit, |p| record(p, art, b.record, &self.look))?;
+        draw::draw_on(&surface, &self.fonts, b.slot.unit, |p| match moving {
+            // The next cover takes the place of the other.
+            Some(before) => {
+                let ((out, into), size) = (before.poses(), plan::COVER);
+                let (top, mid) = ((PLATE - size) / 2.0, PLATE / 2.0);
+                p.clip(r(top, top, size, size), |p| {
+                    for (pose, art) in [(out, before.art.as_ref()), (into, art)] {
+                        posed(p, pose, (mid, mid), (size, size), |p| record(p, art, 0.0, &self.look));
+                    }
+                });
+            }
+            None => record(p, art, b.record, &self.look),
+        })?;
         b.plate = Some((surface, b.record, self.covers));
         Ok(())
     }
@@ -1269,8 +1359,22 @@ impl App {
             What::Song => {
                 let Some(s) = plan::song(m) else { return };
                 if !singing {
-                    p.text(&s.title, r(at.x, at.y - 1.0, at.w, 16.0), plan::TITLE * size, true, false, l.text);
-                    p.text(&s.artist, r(at.x, at.y + 14.0, at.w, 14.0), plan::ARTIST * size, false, false, l.faint);
+                    let words = |p: &mut Painter, y: f32, title: &str, artist: &str| {
+                        p.text(title, r(at.x, y - 1.0, at.w, 16.0), plan::TITLE * size, true, false, l.text);
+                        p.text(artist, r(at.x, y + 14.0, at.w, 14.0), plan::ARTIST * size, false, false, l.faint);
+                    };
+                    match &self.before {
+                        Some(before) => {
+                            let ((out, into), high) = (before.poses(), 30.0);
+                            // (words grow and shrink from where they begin)
+                            let pivot = (at.x, at.y - 1.0 + high / 2.0);
+                            p.clip(r(at.x, at.y - 1.0, at.w, high), |p| {
+                                posed(p, out, pivot, (at.w, high), |p| words(p, at.y, &before.title, &before.artist));
+                                posed(p, into, pivot, (at.w, high), |p| words(p, at.y, &s.title, &s.artist));
+                            });
+                        }
+                        None => words(p, at.y, &s.title, &s.artist),
+                    }
                 }
                 let at = r(at.x, at.y + at.h - 3.0, at.w, 2.5);
                 p.fill(at, 1.25, l.line);
